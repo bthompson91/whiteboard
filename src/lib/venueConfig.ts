@@ -54,6 +54,26 @@ export interface ParsedVenueConfig extends VenueConfig {
 
 const normalizeRoomName = (value: string) => value.trim().toLowerCase();
 
+// Expand a combined room's members all the way down to base rooms. A
+// mapping may contain another combined room's name (Palladium C is a
+// member of Palladium, and C1/C2/C3 are members of Palladium C; West
+// Inn 3 is West Inn 1 and West Inn 2), so expansion is recursive. A
+// name that is not a mapping is a base room (or an unknown name) and is
+// kept as-is. A mapping that contains itself, directly or indirectly,
+// stops at the repeated name, so expansion always terminates. The
+// result is deduplicated, in the order the members first appear.
+export function expandMappingMembers(mappings: Record<string, string[]>, name: string, seen: Set<string> = new Set()): string[] {
+  const normalized = normalizeRoomName(name);
+  const key = Object.keys(mappings).find(k => normalizeRoomName(k) === normalized);
+  if (!key || !Array.isArray(mappings[key])) return [name];
+  if (seen.has(normalized)) return [];
+  const next = new Set(seen);
+  next.add(normalized);
+  const out: string[] = [];
+  for (const m of mappings[key]) out.push(...expandMappingMembers(mappings, m, next));
+  return [...new Set(out)];
+}
+
 export function parseVenueConfig(yamlText: string): ParsedVenueConfig {
   const data = yaml.load(yamlText) as RawVenue;
 
@@ -121,7 +141,10 @@ function resolveOneRoom(roomName: string, venue: ParsedVenueConfig): string[] {
   );
 
   if (mappingEntry) {
-    return mappingEntry[1].map(canonicalRoomId);
+    // A mapping may nest: expand it all the way down to base rooms, so
+    // "Palladium" resolves through "Palladium C" to C1, C2 and C3, and
+    // "West Inn 3" resolves to West Inn 1 and West Inn 2.
+    return expandMappingMembers(venue.mappings, mappingEntry[0]).map(canonicalRoomId);
   }
 
   const aliasEntry = Object.entries(venue.aliases).find(

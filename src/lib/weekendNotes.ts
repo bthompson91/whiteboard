@@ -28,6 +28,7 @@
 
 import type { Booking, MarkupItem } from '../types';
 import type { ParsedVenueConfig } from './venueConfig';
+import { expandMappingMembers } from './venueConfig';
 import { buildDocx } from './docx';
 import type { DocxBlock, DocxParagraph } from './docx';
 import { shortFunctionName, eventMatchesEvent } from './timetargetImport';
@@ -214,7 +215,10 @@ export function roomDisplayName(venue: ParsedVenueConfig, roomIds: string[]): st
   const sorted = [...roomIds].sort();
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((v, i) => v === b[i]);
   for (const [combined, rooms] of Object.entries(venue.mappings ?? {})) {
-    if (same([...rooms].sort(), sorted)) return combined;
+    // A mapping may nest, so expand it to base rooms before comparing:
+    // a Palladium booking is "Palladium" even when its mapping lists
+    // "Palladium C" instead of C1, C2 and C3.
+    if (same(expandMappingMembers(venue.mappings ?? {}, combined).sort(), sorted)) return combined;
   }
   if (roomIds.length <= 3) return roomIds.map(nameOf).join(', ');
   return `${nameOf(roomIds[0])} + ${roomIds.length - 1} more`;
@@ -227,7 +231,10 @@ export function roomDisplayName(venue: ParsedVenueConfig, roomIds: string[]): st
 // one heading, however many of the Palladium rooms it uses.
 export function roomGroupName(venue: ParsedVenueConfig, roomId: string): string {
   for (const [combined, rooms] of Object.entries(venue.mappings ?? {})) {
-    if (rooms.includes(roomId)) return combined;
+    // A mapping may nest, so expand it to base rooms before checking:
+    // C1 belongs to "Palladium" even when its mapping lists
+    // "Palladium C" instead of C1, C2 and C3.
+    if (expandMappingMembers(venue.mappings ?? {}, combined).includes(roomId)) return combined;
   }
   return venue.rooms.find(r => r.id === roomId)?.name ?? roomId;
 }

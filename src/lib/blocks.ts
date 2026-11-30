@@ -1,6 +1,7 @@
 import type { Booking } from '../types';
 import type { BoardBooking } from './bookingImport';
 import type { ParsedVenueConfig } from './venueConfig';
+import { expandMappingMembers } from './venueConfig';
 import type { Salesperson } from './configuration';
 import { bookingColour, isNoAv, resolveSalesperson, salespersonInitials, UNAVAILABLE_SALESPERSON } from './configuration';
 
@@ -418,7 +419,11 @@ export interface RoomHeaderGroup { name: string; start: number; end: number; mem
 // largest first means the full room claims its members even if the YAML
 // lists a subset first.
 export function headerGroupMappings(roomNames: string[], mappings: Record<string, string[]>): { name: string; members: string[] }[] {
-  const entries = Object.entries(mappings).map(([name, members]) => ({ name, members: members.filter(m => roomNames.includes(m)) })).filter(e => e.members.length >= 2);
+  // A mapping may nest, so expand each one to base rooms first: a
+  // "Palladium" that lists "Palladium C" as a member still claims C1,
+  // C2 and C3, and a "West Inn 3" that lists West Inn 1 and 2 claims
+  // them both.
+  const entries = Object.entries(mappings).map(([name, members]) => ({ name, members: expandMappingMembers(mappings, name).filter(m => roomNames.includes(m)) })).filter(e => e.members.length >= 2);
   entries.sort((a, b) => b.members.length - a.members.length);
   const claimed = new Set<string>();
   const groups: { name: string; members: string[] }[] = [];
@@ -487,7 +492,11 @@ export function headerGroups(roomNames: string[], mappings: Record<string, strin
 // Room A" under "Olympic Room" is "A"; "Jim Stynes A" under "Jim Stynes
 // Grill" is "A", because the shared words are "Jim Stynes"), or the full
 // name when it shares no leading word. A room whose name is the combined
-// name itself shows the full name, so its cell is never blank.
+// name itself shows the full name, so its cell is never blank. Only
+// shorten when the shared prefix is the whole parent name, or at least
+// two words: a single shared word leaves a fragment that does not
+// identify the room ("Dalesford room" under "Dalesford Ballarat" would
+// shorten to "room"), so the full name is shown instead.
 export function memberShortName(parentName: string, roomName: string): string {
   if (roomName === parentName) return roomName;
   const parentWords = parentName.split(/\s+/);
@@ -496,7 +505,9 @@ export function memberShortName(parentName: string, roomName: string): string {
   while (common < parentWords.length && common < roomWords.length && parentWords[common] === roomWords[common]) common++;
   if (common === 0) return roomName;
   const rest = roomWords.slice(common).join(' ');
-  return rest || roomName;
+  if (!rest) return roomName;
+  if (common < parentWords.length && common < 2) return roomName;
+  return rest;
 }
 // The Configuration rooms table is grouped the same way as the board
 // header: a combined room renders as a parent row with its member rooms
@@ -514,14 +525,17 @@ export type ConfigTableRow =
   | { kind: 'group'; name: string }
   | { kind: 'child'; name: string; index: number; parent: string };
 export function configTableRows(roomNames: string[], mappings: Record<string, string[]>): ConfigTableRow[] {
+  // A mapping may nest, so expand each one to base rooms first: a
+  // member listed as "Palladium C" still attributes C1, C2 and C3 to
+  // "Palladium", and "West Inn 3" still attributes West Inn 1 and 2.
   const memberOf = new Map<string, string>();
   for (const [groupName, members] of Object.entries(mappings)) {
-    for (const m of members) if (!memberOf.has(m)) memberOf.set(m, groupName);
+    for (const m of expandMappingMembers(mappings, groupName)) if (!memberOf.has(m)) memberOf.set(m, groupName);
   }
   const rows: ConfigTableRow[] = [];
   const renderedChildren = new Set<string>();
   const renderChildren = (groupName: string) => {
-    for (const m of mappings[groupName] || []) {
+    for (const m of expandMappingMembers(mappings, groupName)) {
       const index = roomNames.indexOf(m);
       if (index < 0 || renderedChildren.has(m)) continue;
       renderedChildren.add(m);

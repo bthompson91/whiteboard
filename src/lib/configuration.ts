@@ -1,5 +1,5 @@
 import yaml from 'js-yaml';
-import { parseVenueConfig } from './venueConfig';
+import { expandMappingMembers, parseVenueConfig } from './venueConfig';
 
 export type RoomType = 'large' | 'small' | 'other';
 export interface Salesperson { id:string; name:string; colour:string; shortName?:string }
@@ -156,9 +156,16 @@ export function boardSettings(d:ConfigDocument):BoardSettings {
     const index=new Map(order.map((name,i)=>[name.toLowerCase(),i]));
     const derived=new Set<number>();
     const mappings=(d.rooms?.room_mappings||{}) as Record<string,unknown>;
-    for(const rooms of Object.values(mappings)){
+    for(const [name, rooms] of Object.entries(mappings)){
       if(!Array.isArray(rooms))continue;
-      const idxs=rooms.map(r=>typeof r==='string'?index.get(r.trim().toLowerCase()):undefined).filter((i):i is number=>i!==undefined);
+      // A mapping may nest, so expand it to base rooms first: a
+      // "Palladium" that lists "Palladium C" still derives the walls
+      // between C1, C2 and C3, and a "Dalesford Ballarat" that lists two
+      // dissimilar rooms still derives the wall between them. Only
+      // walls between rooms that sit next to each other in the board
+      // order count.
+      const expanded=expandMappingMembers(mappings as Record<string, string[]>, name);
+      const idxs=expanded.map(r=>typeof r==='string'?index.get(r.trim().toLowerCase()):undefined).filter((i):i is number=>i!==undefined);
       idxs.sort((a,b)=>a-b);
       for(let i=0;i+1<idxs.length;i++)if(idxs[i+1]===idxs[i]+1)derived.add(idxs[i]);
     }

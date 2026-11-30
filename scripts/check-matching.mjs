@@ -52,7 +52,7 @@ try {
   const { blocksFor, blockJobNumber, blockHasJobNumber, blockSegments, strongBorders, operableWallAfter, likeBookings, relatedBookings, blockCountForBookings, timeFraction, fitFontSize, assignLanes, isBlockHidden, setBlockHidden, eventColour, spanInRoom, notesMatch, headerGroups, memberShortName, configTableRows, boardRoomOrder } = await import(pathToFileURL(join(dir, 'blocks.js')).href);
   const { pointFromAnchor, anchorFromPoint } = await import(pathToFileURL(join(dir, 'markupAnchor.js')).href);
   const { bookingId, identityKey, matchJobNumber } = await import(pathToFileURL(join(dir, 'bookingIdentity.js')).href);
-  const { parseVenueConfig, resolveRooms } = await import(pathToFileURL(join(dir, 'venueConfig.js')).href);
+  const { parseVenueConfig, resolveRooms, expandMappingMembers } = await import(pathToFileURL(join(dir, 'venueConfig.js')).href);
   const { detectHeaderRow, headerCandidates, suggestFieldMapping, detectRoomSeparator, splitRoomValue, roomParts, dataRecords, columnValues, countInRange, buildVenueDoc, buildVenueYaml, previewRow } = await import(pathToFileURL(join(dir, 'wizard.js')).href);
   const { sheetRecords, parseMultiDayDays } = await import(pathToFileURL(join(dir, 'bookingImport.js')).href);
   const { findTimetargetColumns, resolveTimetargetRoom, resolveTimetargetRooms, normalizeTimetargetArea, shortFunctionName, eventMatchesEvent, timetargetNoteKey, timetargetNoteText, parseTimetargetWorkbook, applyTimetargetRows } = await import(pathToFileURL(join(dir, 'timetargetImport.js')).href);
@@ -616,6 +616,31 @@ try {
   // combination's own area resolves to its own rooms.
   const ttMultiVenue = parseVenueConfig(`site:\n  name: Test Venue\nrooms:\n  order: ['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3']\n  room_mappings:\n    Palladium: ['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3']\n    Palladium C: ['Palladium C1', 'Palladium C2', 'Palladium C3']\n    Palladium C1 & C2: ['Palladium C1', 'Palladium C2']\n  timetarget_areas:\n    Palladium: CROWN PALLADIUM\n    Palladium C: CROWN PAL C\n    Palladium C1 & C2: CROWN PAL C1-2\n`);
   check('a room in several combined rooms resolves through each combination', JSON.stringify(resolveTimetargetRooms('CROWN PALLADIUM', ttMultiVenue)) === JSON.stringify(['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3']) && JSON.stringify(resolveTimetargetRooms('CROWN PAL C', ttMultiVenue)) === JSON.stringify(['Palladium C1', 'Palladium C2', 'Palladium C3']) && JSON.stringify(resolveTimetargetRooms('CROWN PAL C1-2', ttMultiVenue)) === JSON.stringify(['Palladium C1', 'Palladium C2']));
+  // --- Nested combined rooms ---
+  // A mapping may contain another combined room: at Crown, Palladium C
+  // (C1, C2, C3) is a member of Palladium, so Palladium expands through
+  // it; at West Inn, West Inn 3 is West Inn 1 and West Inn 2, while West
+  // Inn 4 is a standalone room down the corridor and is never part of
+  // West Inn 3. Expansion is recursive, deduplicated, and stops at a
+  // cycle instead of looping.
+  const nestedVenue = parseVenueConfig(`site:\n  name: Test Venue\nrooms:\n  order: ['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3']\n  room_mappings:\n    Palladium: ['Palladium A', 'Palladium B', 'Palladium C']\n    Palladium C: ['Palladium C1', 'Palladium C2', 'Palladium C3']\n    Palladium C1 & C2: ['Palladium C1', 'Palladium C2']\n`);
+  check('a nested mapping expands through its combined rooms to base rooms', JSON.stringify(expandMappingMembers(nestedVenue.mappings, 'Palladium')) === JSON.stringify(['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3']) && JSON.stringify(expandMappingMembers(nestedVenue.mappings, 'Palladium C')) === JSON.stringify(['Palladium C1', 'Palladium C2', 'Palladium C3']) && JSON.stringify(expandMappingMembers(nestedVenue.mappings, 'Palladium A')) === JSON.stringify(['Palladium A']));
+  check('a booking in a nested combined room resolves to its base rooms', JSON.stringify(resolveRooms('Palladium', nestedVenue)) === JSON.stringify(['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3']) && JSON.stringify(resolveRooms('Palladium C', nestedVenue)) === JSON.stringify(['Palladium C1', 'Palladium C2', 'Palladium C3']));
+  check('a nested mapping still claims its base rooms in the header', (() => {
+    const hgNested = headerGroups(['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3'], nestedVenue.mappings);
+    return hgNested.groups.length === 1 && hgNested.groups[0].name === 'Palladium' && hgNested.groups[0].members.join(',') === '0,1,2,3,4';
+  })());
+  check('a full nested booking is still called by its combined name', roomDisplayName(nestedVenue, ['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3']) === 'Palladium' && roomGroupName(nestedVenue, 'Palladium C1') === 'Palladium');
+  const westInnVenue = parseVenueConfig(`site:\n  name: West Inn\nrooms:\n  order: ['West Inn 1', 'West Inn 2', 'West Inn 4']\n  room_mappings:\n    West Inn 3: ['West Inn 1', 'West Inn 2']\n`);
+  check('West Inn 3 is West Inn 1 and 2, and West Inn 4 stays separate', JSON.stringify(resolveRooms('West Inn 3', westInnVenue)) === JSON.stringify(['West Inn 1', 'West Inn 2']) && JSON.stringify(resolveRooms('West Inn 4', westInnVenue)) === JSON.stringify(['West Inn 4']) && roomDisplayName(westInnVenue, ['West Inn 1', 'West Inn 2']) === 'West Inn 3');
+  check('a mapping that contains itself stops instead of looping', JSON.stringify(expandMappingMembers({ A: ['A', 'C'], C: ['C1'] }, 'A')) === JSON.stringify(['C1']) && JSON.stringify(expandMappingMembers({ A: ['B', 'C'], B: ['A'], C: ['C1'] }, 'A')) === JSON.stringify(['C1']));
+  // Operable walls are derived from the mappings, so a nested mapping
+  // must still derive the walls between its nested members: Palladium
+  // lists "Palladium C", but the walls between C1, C2 and C3 still come
+  // from it. Dissimilar room names work the same way — "Dalesford
+  // Ballarat" is just a mapping of two rooms joined by an operable wall,
+  // and the wall between them is derived whether or not the names match.
+  check('nested mappings still derive the walls between their nested members', JSON.stringify(boardSettings({ rooms: { order: ['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3'], room_mappings: { Palladium: ['Palladium A', 'Palladium B', 'Palladium C'], 'Palladium C': ['Palladium C1', 'Palladium C2', 'Palladium C3'] } }, whiteboard: {} }).operable_walls) === JSON.stringify(['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2']) && JSON.stringify(boardSettings({ rooms: { order: ['Dalesford room', 'Ballarat room', 'Other room'], room_mappings: { 'Dalesford Ballarat': ['Dalesford room', 'Ballarat room'] } }, whiteboard: {} }).operable_walls) === JSON.stringify(['Dalesford room']));
   // --- Short function names ---
   check('a setup is SU and a pack-down is PD, whatever the venue called it', shortFunctionName('Set Up') === 'SU' && shortFunctionName('Setup') === 'SU' && shortFunctionName('Bump In') === 'SU' && shortFunctionName('Pack Down') === 'PD' && shortFunctionName('Teardown') === 'PD' && shortFunctionName('Bump Out') === 'PD' && shortFunctionName('AV Check') === 'AV Check', JSON.stringify([shortFunctionName('Set Up'), shortFunctionName('Pack Down')]));
   check('the import writes the short function into the note', timetargetNoteText({ function: 'Set Up', startTime: '06:30' }) === 'SU 06:30' && timetargetNoteText({ function: 'Pack Down', startTime: '23:00' }) === 'PD 23:00', timetargetNoteText({ function: 'Set Up', startTime: '06:30' }));
@@ -1427,7 +1452,7 @@ try {
   // are not on the board, makes no group.
   const hg = headerGroups(['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3', 'River Room 1', 'River Room 2'], { Palladium: ['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3'], 'River Room 1 & 2': ['River Room 1', 'River Room 2'], Single: ['Palladium A'], Missing: ['No Such Room', 'Also Missing'] });
   check('header groups span their member columns', hg.groups.length === 2 && hg.groups[0].name === 'Palladium' && hg.groups[0].start === 0 && hg.groups[0].end === 4 && hg.groups[0].members.join(',') === '0,1,2,3,4' && hg.groups[1].name === 'River Room 1 & 2' && hg.groups[1].start === 5 && hg.groups[1].end === 6 && hg.memberOf.join(',') === '0,0,0,0,0,1,1', JSON.stringify(hg));
-  check('member short names drop the combined name', memberShortName('Palladium', 'Palladium C1') === 'C1' && memberShortName('Olympic Room', 'Olympic Room A') === 'A' && memberShortName('Olympic Room', 'Olympic Room') === 'Olympic Room' && memberShortName('Palladium', 'River Room 1') === 'River Room 1' && memberShortName('Jim Stynes Grill', 'Jim Stynes A') === 'A');
+  check('member short names drop the combined name', memberShortName('Palladium', 'Palladium C1') === 'C1' && memberShortName('Olympic Room', 'Olympic Room A') === 'A' && memberShortName('Olympic Room', 'Olympic Room') === 'Olympic Room' && memberShortName('Palladium', 'River Room 1') === 'River Room 1' && memberShortName('Jim Stynes Grill', 'Jim Stynes A') === 'A' && memberShortName('Dalesford Ballarat', 'Dalesford room') === 'Dalesford room' && memberShortName('Dalesford Ballarat', 'Ballarat room') === 'Ballarat room');
   // The board display order: a combined room's members sit together and
   // alphabetically, and the combined name itself gets no column when it
   // is also a room. The group sits where its combined name sits in the
