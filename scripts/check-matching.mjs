@@ -50,7 +50,7 @@ try {
   const { applyReview, changeKey, mergeMatchedBooking, applyJobNumberEdits } = await import(pathToFileURL(join(dir, 'reviewApply.js')).href);
   const { dateValue, timeValue, dayKind } = await import(pathToFileURL(join(dir, 'dateTime.js')).href);
   const { resolveSalesperson, bookingColour, salespersonInitials, UNAVAILABLE_SALESPERSON, isNoAv, boardSettings, readConfiguration, normalizeConfigDoc, writeConfiguration, renameRoomInConfig } = await import(pathToFileURL(join(dir, 'configuration.js')).href);
-  const { createSharedFile, parseSharedFile, serializeSharedFile } = await import(pathToFileURL(join(dir, 'sharedFile.js')).href);
+  const { createSharedFile, parseSharedFile, serializeSharedFile, isGzipBytes, gzNameFor } = await import(pathToFileURL(join(dir, 'sharedFile.js')).href);
   const { blocksFor, blockJobNumber, blockHasJobNumber, blockSegments, strongBorders, operableWallAfter, likeBookings, relatedBookings, blockCountForBookings, timeFraction, fitFontSize, assignLanes, isBlockHidden, setBlockHidden, eventColour, spanInRoom, notesMatch, headerGroups, memberShortName, configTableRows, boardRoomOrder } = await import(pathToFileURL(join(dir, 'blocks.js')).href);
   const { pointFromAnchor, anchorFromPoint } = await import(pathToFileURL(join(dir, 'markupAnchor.js')).href);
   const { bookingId, identityKey, matchJobNumber } = await import(pathToFileURL(join(dir, 'bookingIdentity.js')).href);
@@ -1646,6 +1646,28 @@ try {
     check('jobs round-trip + malformed dropped', (back.jobs || []).length === 1 && back.jobsImportedAt === '2026-01-01T00:00:00Z');
     check('empty jobs list omitted', !('jobs' in createSharedFile([], 1, [], null, [], null)));
     check('revision preserved', back.revision === 3);
+  }
+
+  // Per-venue board `.json` -> `.json.gz`. Reads BOTH old uncompressed
+  // `.json` and gzipped `.json.gz`; conversion writes gzipped `.json.gz`
+  // to a NEW file alongside (original `.json` untouched; not renamed).
+  {
+    const board = createSharedFile([], 1, [], null);
+    const jsonText = JSON.stringify(board);
+    // old plain `.json` reads
+    check('uncompressed board .json reads', parseSharedFile(jsonText).format === 'whiteboard-shared-board');
+    // gzipped `.json.gz` reads
+    const gz = await serializeSharedFile(board);
+    check('serializeSharedFile emits gzip bytes', isGzipBytes(gz));
+    const back = await parseSharedFile(gz);
+    check('gzipped board .json.gz reads', back.format === 'whiteboard-shared-board');
+    // round-trip gzip detects magic; plain bytes not gzip
+    check('isGzipBytes true for gzip', isGzipBytes(gz) === true);
+    check('isGzipBytes false for plain json', isGzipBytes(new TextEncoder().encode(jsonText)) === false);
+    // name conversion `.json` -> `.json.gz`, original name not required
+    check('gzNameFor strips .json -> .json.gz', gzNameFor('crown-board.json') === 'crown-board.json.gz');
+    check('gzNameFor keeps base, not double-gz', gzNameFor('x.json.gz') === 'x.json.gz');
+    check('gzNameFor default', gzNameFor('.json') === 'board.json.gz' || gzNameFor('') === 'board.json.gz');
   }
 
   console.log(failures === 0 ? 'all checks passed' : `${failures} check(s) failed`);

@@ -33,6 +33,9 @@ import {
   pickLinkedFile,
   pickLinkedFileToSave,
   readSharedFileFromHandle,
+  readLinkedFile,
+  isGzipBytes,
+  gzNameFor,
   saveLinkedHandle,
   writeLinkedFile,
   writeSharedFileToHandle,
@@ -719,9 +722,25 @@ export default function App() {
       const handle = await pickLinkedFile({ types: [{ description: 'Whiteboard board', accept: { 'application/gzip': ['.json.gz'], 'application/json': ['.json'] } }] });
       if (!handle) return;
       const shared = await readSharedFileFromHandle(handle);
-      boardHandleRef.current = handle;
-      setLinkedFiles(current => ({ ...current, board: handle.name }));
-      if (activeVenueId) await saveLinkedHandle(linkedKey(LINKED_BOARD, activeVenueId), handle);
+      // Convert an existing UNCOMPRESSED board `.json` to a NEW `.json.gz`
+      // alongside (never rename/overwrite the original; gzip bytes). The
+      // app already reads both; converting normalises the linked file to
+      // the current `.json.gz` format. The original `.json` is untouched.
+      let boardHandle = handle;
+      const raw = new Uint8Array(await readLinkedFile(handle));
+      const name = handle.name.toLowerCase();
+      const uncompressedJson = !isGzipBytes(raw) && name.endsWith('.json') && !name.endsWith('.json.gz');
+      if (uncompressedJson) {
+        const suggested = gzNameFor(handle.name);
+        const created = await pickLinkedFileToSave(suggested, 'Whiteboard board', { 'application/gzip': ['.json.gz'] });
+        if (created) {
+          await writeSharedFileToHandle(created, shared);
+          boardHandle = created;
+        }
+      }
+      boardHandleRef.current = boardHandle;
+      setLinkedFiles(current => ({ ...current, board: boardHandle.name }));
+      if (activeVenueId) await saveLinkedHandle(linkedKey(LINKED_BOARD, activeVenueId), boardHandle);
       setBookings(shared.bookings);
       setRevision(shared.revision);
       setMarkup(shared.markup || []);

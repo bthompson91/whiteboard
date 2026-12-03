@@ -31,6 +31,12 @@ export function createSharedFile(
 const GZIP_MAGIC = [0x1f, 0x8b];
 const isGzip = (bytes: Uint8Array): boolean =>
   bytes.length >= 2 && bytes[0] === GZIP_MAGIC[0] && bytes[1] === GZIP_MAGIC[1];
+// Public alias for callers converting legacy uncompressed boards.
+export const isGzipBytes = isGzip;
+export function gzNameFor(name: string): string {
+  const base = name.replace(/\.json\.gz$/i, '').replace(/\.json$/i, '').replace(/\.gz$/i, '');
+  return `${base || 'board'}.json.gz`;
+}
 async function gzipBytes(data: Uint8Array): Promise<Uint8Array> {
   const stream = new Blob([data as BlobPart]).stream().pipeThrough(new CompressionStream('gzip'));
   return new Uint8Array(await new Response(stream).arrayBuffer());
