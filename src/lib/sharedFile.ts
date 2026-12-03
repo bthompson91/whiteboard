@@ -135,6 +135,8 @@ function openLinkedDb(): Promise<IDBDatabase> {
     request.onupgradeneeded = () => { request.result.createObjectStore(LINKED_STORE); };
     request.onsuccess = () => resolve(request.result);
     request.onerror = () => reject(request.error);
+    // another tab/version holds the DB open at an old version
+    request.onblocked = () => reject(new Error('Linked-file database is blocked by another open page.'));
   });
 }
 export async function saveLinkedHandle(key: string, handle: LinkedFileHandle): Promise<void> {
@@ -154,6 +156,26 @@ export async function loadLinkedHandle(key: string): Promise<LinkedFileHandle | 
     request.onerror = () => { db.close(); reject(request.error); };
   });
 }
+// Re-key a stored handle (migration to per-venue keys `kind:<id>`),
+// leaving the original in place for safe rollback. No-op if source is
+// absent.
+export async function migrateLinkedKey(from: string, to: string): Promise<void> {
+  if (from === to) return;
+  const db = await openLinkedDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(LINKED_STORE, 'readwrite');
+    const get = tx.objectStore(LINKED_STORE).get(from);
+    get.onsuccess = () => {
+      const value = get.result;
+      if (value === undefined) { db.close(); resolve(); return; }
+      const put = tx.objectStore(LINKED_STORE).put(value, to);
+      put.onsuccess = () => { db.close(); resolve(); };
+      put.onerror = () => { db.close(); reject(put.error); };
+    };
+    get.onerror = () => { db.close(); reject(get.error); };
+  });
+}
+
 // Delinking a venue forgets its file handles, so a later save cannot
 // write to the old venue's files. Deleting a key that was never linked
 // is a no-op.

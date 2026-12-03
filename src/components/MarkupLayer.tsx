@@ -5,6 +5,7 @@ import { blocksFor, blockSegments, timeFraction } from '../lib/blocks';
 import { BlockSpan, NOTE_GAP_PX, NOTE_HEIGHT_ESTIMATE_PX, placeNote } from '../lib/notePlacement';
 import { ParsedVenueConfig } from '../lib/venueConfig';
 import { Salesperson } from '../lib/configuration';
+import { newId } from '../lib/id';
 
 interface Props {
   markup: MarkupItem[];
@@ -41,8 +42,8 @@ type Drag = {
   y: number;
   part: 'move' | 'start' | 'end';
   // The item's rendered position when the drag started. The stored x/y
-  // is not the rendered position for an anchored item — an imported
-  // note stores 0,0 and renders from its anchor — so dragging from the
+  // is not the rendered position for an anchored item â€” an imported
+  // note stores 0,0 and renders from its anchor â€” so dragging from the
   // stored position teleports the note to the top-left corner, where it
   // looks like it vanished. The drag is always from where the item
   // renders, plus the pointer's movement since the drag started.
@@ -58,8 +59,8 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
   const [layout, setLayout] = useState<AnchorLayout | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   // An annotation stays full when it is anchored to a highlighted
-  // cell — a date and room where the filtered salesperson has a block
-  // from yesterday onward — so a note or arrow above one of their
+  // cell â€” a date and room where the filtered salesperson has a block
+  // from yesterday onward â€” so a note or arrow above one of their
   // blocks stays visible. An arrow counts when either end is in a
   // highlighted cell. With no filter, or an unanchored item, nothing
   // is highlighted; unanchored items dim when a filter is on, because
@@ -118,7 +119,7 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
   // Two layouts are the same when every number that anchors a note
   // matches. buildLayout() returns fresh arrays on every call, so
   // handing its result straight to setLayout re-renders even when
-  // nothing moved — and the MutationObserver below fires on every DOM
+  // nothing moved â€” and the MutationObserver below fires on every DOM
   // change, so an unconditional set re-renders on every one of its own
   // updates and the page never settles. Comparing first breaks that
   // loop: measure() only re-renders when the board actually moved.
@@ -264,7 +265,7 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
   // centre, which the CSS centres on with a translate. An imported
   // TimeTarget note sticks to its block: it always sits directly above
   // the block it belongs to, because the setup time is in the note's
-  // text and the note is a label for the block — but only when it has
+  // text and the note is a label for the block â€” but only when it has
   // a block on the board; a note whose event is not on the board stays
   // at its room and time instead of landing above an unrelated block.
   // A hand-typed note keeps its anchor and only moves above its block
@@ -328,6 +329,10 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
   };
 
   const remove = () => {
+    // Defensive: re-check the editing gate even though callers only
+    // render this while editingEnabled + correct tool; never let a
+    // viewer remove markup.
+    if (!editingEnabled) return;
     onChange(markup.filter((item) => item.id !== selected));
     setSelected(null);
     setEditing(null);
@@ -373,6 +378,7 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
   };
   const saveEdit = () => {
     if (!editing) return;
+    if (!editingEnabled) { setEditing(null); return; }
     const item = markup.find(m => m.id === editing);
     if (item && item.type === 'text') {
       const text = editValue.trim();
@@ -385,6 +391,7 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
     setEditing(null);
   };
   const cancelEdit = () => {
+    if (!editingEnabled) { setEditing(null); return; }
     const item = markup.find(m => m.id === editing);
     if (item && item.type === 'text' && !item.text.trim()) {
       onChange(markup.filter(m => m.id !== editing));
@@ -418,7 +425,7 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
   // A note or arrow is also only editable when its own tool is
   // selected in the top bar: a text box with arrows (or no tool)
   // selected is inert, and an arrow with text notes selected is
-  // inert — it cannot be dragged, edited or deleted. The pointer
+  // inert â€” it cannot be dragged, edited or deleted. The pointer
   // event is still stopped, so the background handler does not
   // create a new note or arrow on top of the one just clicked.
   const begin = (event: PE, item: MarkupItem, part: Drag['part'] = 'move') => {
@@ -456,7 +463,7 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
       // nothing.
       const text = window.prompt('Note text:');
       if (!text || !text.trim()) return;
-      const id = crypto.randomUUID();
+      const id = newId();
       const a = layout ? anchorFromPoint(layout, position.x, position.y) : null;
       const note: Extract<MarkupItem, { type: 'text' }> = {
         id,
@@ -473,7 +480,7 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
     }
     if (mode === 'arrow') {
       setDraft({
-        id: crypto.randomUUID(),
+        id: newId(),
         type: 'arrow',
         x1: position.x,
         y1: position.y,
@@ -495,7 +502,7 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
     const deltaX = position.x - drag.x;
     const deltaY = position.y - drag.y;
     // A click jitters a pixel or two: ignore it, so clicking a note
-    // selects it without moving it — and without writing the board
+    // selects it without moving it â€” and without writing the board
     // back for a move that never happened.
     if (Math.hypot(deltaX, deltaY) < 3) return;
     const item = drag.item;
@@ -627,3 +634,4 @@ export default function MarkupLayer({ markup, mode, selectedBookingId, editingEn
     </div>
   );
 }
+

@@ -1,10 +1,10 @@
 import * as XLSX from 'xlsx';
-import yaml from 'js-yaml';
 import { addDays, format, parseISO } from 'date-fns';
 import { Booking, BookingSnapshot, ImportSource } from '../types';
 import { ImportComparison, compareImports } from './importComparison';
 import { ParsedVenueConfig, resolveRooms } from './venueConfig';
 import { dateValue, timeValue } from './dateTime';
+import { previousImportKey, boardCacheKey, PREVIOUS_IMPORT_BASE, BOARD_CACHE_BASE, VenueId } from './venueStore';
 // A multi-day event named the way the MCG writes it — "Project Control
 // 2026 (1 Day Bump in + 2 Days)" — is one row for the whole span, so
 // the board only showed it on the bump-in day. The parenthetical is the
@@ -18,22 +18,35 @@ export function parseMultiDayDays(title: string): number {
   return Number(m[1]) + Number(m[2]);
 }
 export type BoardBooking = Booking & { activity?: string };
+// A row that could not be read is skipped and reported, never aborts
+// the whole import. `row` is the 1-based data row (rows below the
+// header row, counting across sheets); `reason` is the error message.
+export interface ImportRowError { row: number; reason: string }
 export interface ImportResult {
   bookings: Booking[];
   comparison: ImportComparison;
   source: ImportSource;
+  // Rows that were skipped because a value could not be read (an
+  // impossible date, an unparseable time, ...). Absent/empty when
+  // every readable row imported. Rows that are intentionally not
+  // bookings (no title, no known room, no date, disallowed status)
+  // are not errors and are not listed.
+  rowErrors?: ImportRowError[];
 }
 import { identityKey, bookingId } from './bookingIdentity';
 const text = (v: unknown) => v == null ? '' : String(v).trim();
-const PREVIOUS_IMPORT_KEY = 'whiteboard-previous-import';
 const hashBytes = (bytes: Uint8Array) => {
   let hash = 5381;
   for (let i = 0; i < bytes.length; i++) hash = ((hash << 5) + hash + bytes[i]) >>> 0;
   return hash.toString(36);
 };
-export function readPreviousImport(): BookingSnapshot | null {
+// Per-venue re-import snapshot. `venueId` namespaces the key so one
+// venue's previous import can never match another venue's bookings.
+// (`PREVIOUS_IMPORT_BASE` kept exported for migration/full-reset.)
+export const PREVIOUS_IMPORT_KEY = PREVIOUS_IMPORT_BASE;
+export function readPreviousImport(venueId: VenueId = ''): BookingSnapshot | null {
   try {
-    const parsed = JSON.parse(localStorage.getItem(PREVIOUS_IMPORT_KEY) || 'null');
+    const parsed = JSON.parse(localStorage.getItem(previousImportKey(venueId)) || 'null');
     if (!parsed || !Array.isArray(parsed.bookings)) return null;
     return { importedAt: typeof parsed.importedAt === 'string' ? parsed.importedAt : '', bookings: parsed.bookings };
   } catch {
@@ -44,21 +57,21 @@ export function readPreviousImport(): BookingSnapshot | null {
 // salesperson and other edits from the board as it is now, not from the
 // snapshot taken at the last publish — otherwise re-importing the exact
 // same file after colour-coding loses every colour, because that
-// snapshot is stale. Prefer the board cache; fall back to the previous
-// import when the board is empty.
-const BOARD_CACHE_KEY = 'whiteboard-board-cache';
-function readBoardCache(): Booking[] {
+// snapshot is stale. Per-venue keyed. Prefer the board cache; fall back
+// to the previous import when the board is empty.
+export const BOARD_CACHE_KEY = BOARD_CACHE_BASE;
+export function readBoardCache(venueId: VenueId = ''): Booking[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(BOARD_CACHE_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(boardCacheKey(venueId)) || '[]');
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
   }
 }
-export function savePreviousImport(bookings: Booking[]) {
+export function savePreviousImport(venueId: VenueId, bookings: Booking[]) {
   try {
     const snapshot: BookingSnapshot = { importedAt: new Date().toISOString(), bookings };
-    localStorage.setItem(PREVIOUS_IMPORT_KEY, JSON.stringify(snapshot));
+    localStorage.setItem(previousImportKey(venueId), JSON.stringify(snapshot));
   } catch {
     /* The import remains usable even if this browser cannot retain the snapshot. */
   }
@@ -107,25 +120,33 @@ export interface ImportOptions {
   // setup wizard uses it for a first import; a plain re-import has
   // no range and takes everything, as before.
   dateRange?: { start: string; end: string } | null;
+  // The bookings to match against (carry over colour/salesperson/job
+  // number and build the change comparison). The caller passes the
+  // ACTIVE VENUE's current board / previous-import snapshot. Kept out
+  // of global storage here so one venue can never match another; when
+  // omitted, nothing is matched. (Per-venue readPreviousImport/
+  // readBoardCache helpers remain available for callers.)
+  previousBookings?: Booking[];
 }
 export async function parseBookingWorkbook(file: File, venue: ParsedVenueConfig, options: ImportOptions = {}): Promise<ImportResult> {
   const { workbook, fingerprint } = await readWorkbook(file);
-  let labels: string[] = [];
-  try {
-    const config = yaml.load(localStorage.getItem('whiteboard-venue-yaml') || '') as { timeline_items?: string[] };
-    labels = config?.timeline_items || [];
-  } catch { /* Config was already validated by the venue loader. */ }
-  const previous = readPreviousImport();
-  const boardCache = readBoardCache();
-  const previousBookings = boardCache.length ? boardCache : (previous?.bookings || []);
+  // Named blocks of the day come from the venue config, not raw YAML
+  // pulled from global storage, so per-venue keying can't cross streams.
+  const labels: string[] = venue.timelineItems || [];
+  const previousBookings = options.previousBookings ?? [];
   const previousByIdentity = new Map<string, Booking>();
   for (const booking of previousBookings) {
     const identity = identityKey(booking as BoardBooking, venue.name);
     if (!previousByIdentity.has(identity)) previousByIdentity.set(identity, booking);
   }
   const rows: BoardBooking[] = [];
+  // Rows that cannot be read are skipped and reported here, never
+  // aborting the whole import: one impossible date or unparseable time
+  // in one cell must not lose every other booking.
+  const rowErrors: ImportRowError[] = [];
   const records = sheetRecords(workbook, venue.headerRow);
   records.forEach((row, index) => {
+    try {
       const get = (key: string) => row[venue.fields[key]];
       const title = text(get(venue.display.primaryLabel));
       const roomIds = resolveRooms(text(get('room_name')), venue).filter(id => venue.rooms.some(r => r.id === id));
@@ -177,7 +198,10 @@ export async function parseBookingWorkbook(file: File, venue: ParsedVenueConfig,
       const totalDays = parseMultiDayDays(title);
       for (let dayOffset = 0; dayOffset < totalDays; dayOffset++) {
         const dayBooking: BoardBooking = dayOffset === 0 ? booking : { ...booking };
-        dayBooking.date = format(addDays(parseISO(booking.date), dayOffset), 'yyyy-MM-dd');
+        // The first day keeps the already-validated date; later days
+        // are added from it. Never re-parse/reformat a normalised
+        // YYYY-MM-DD back into an invalid date.
+        dayBooking.date = dayOffset === 0 ? booking.date : format(addDays(parseISO(booking.date), dayOffset), 'yyyy-MM-dd');
         if (options.dateRange && (dayBooking.date < options.dateRange.start || dayBooking.date > options.dateRange.end)) continue;
         const dayTimeline: { label: string; start: string; end: string }[] = [];
         if (dayOffset === 0 && setupPart) dayTimeline.push(setupPart);
@@ -201,7 +225,12 @@ export async function parseBookingWorkbook(file: File, venue: ParsedVenueConfig,
         }
         rows.push(dayBooking);
       }
-    });
+    } catch (error) {
+      // One unreadable row is skipped and reported; it never aborts
+      // the rest of the import.
+      rowErrors.push({ row: index + 1, reason: error instanceof Error ? error.message : String(error) });
+    }
+  });
   const key = (b: BoardBooking) => JSON.stringify([b.title, b.date, [...b.roomIds].sort()]);
   const isTimeline = (b: BoardBooking) => labels.some(l => l.toLowerCase() === b.activity?.toLowerCase());
   const result: BoardBooking[] = rows.filter(b => !isTimeline(b));
@@ -217,6 +246,7 @@ export async function parseBookingWorkbook(file: File, venue: ParsedVenueConfig,
   return {
     bookings: result,
     comparison,
-    source: { name: file.name, fingerprint, importedAt: new Date().toISOString() }
+    source: { name: file.name, fingerprint, importedAt: new Date().toISOString() },
+    ...(rowErrors.length ? { rowErrors } : {})
   };
 }

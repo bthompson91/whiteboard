@@ -129,7 +129,10 @@ export function compareImports(previous: Booking[] | null, current: Booking[], v
     changes.push({ type: fields.length ? 'changed' : 'unchanged', booking, previous: previousBooking, changedFields: fields });
   }
 
-  const unmatchedPrevious = (previous || []).filter(booking => !matchedPreviousIds.has(booking.id));
+  // Phase 3 hardening: a previous booking with no id can't be tracked
+  // as matched/linked, so it must not slip into fuzzy matching or
+  // 'disappeared'. (Identity matching above is unaffected.)
+  const unmatchedPrevious = (previous || []).filter(booking => !!booking.id && !matchedPreviousIds.has(booking.id));
   const linkedPreviousIds = new Set<string>();
 
   // Tier 2 — single-field change: same date, and exactly one of title, time

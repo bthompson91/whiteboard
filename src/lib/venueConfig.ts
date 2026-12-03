@@ -50,6 +50,11 @@ export interface ParsedVenueConfig extends VenueConfig {
   // Set in Configuration; the Crown on-call number is the default when
   // the venue has not set one.
   afterHoursContact: string;
+  // The named blocks of the day attached to bookings ("Setup",
+  // "Teardown", or a venue's own "Bump In"/"Bump Out"), from the raw
+  // YAML `timeline_items`. Carried on the parsed config so callers
+  // don't re-read raw YAML from global storage.
+  timelineItems: string[];
 }
 
 const normalizeRoomName = (value: string) => value.trim().toLowerCase();
@@ -105,7 +110,10 @@ export function parseVenueConfig(yamlText: string): ParsedVenueConfig {
     aliases: data.rooms.room_aliases ?? {},
     mappings: data.rooms.room_mappings ?? {},
     timetargetAreas: data.rooms.timetarget_areas ?? {},
-    afterHoursContact: data.site?.after_hours_contact?.trim() || '0400 123 456'
+    afterHoursContact: data.site?.after_hours_contact?.trim() || '0400 123 456',
+    timelineItems: Array.isArray((data as { timeline_items?: unknown }).timeline_items)
+      ? ((data as { timeline_items?: unknown }).timeline_items as unknown[]).filter((x): x is string => typeof x === 'string')
+      : []
   };
 }
 

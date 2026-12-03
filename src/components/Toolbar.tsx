@@ -52,16 +52,37 @@ interface Props {
   // The notes button reads "Overnight Notes" Monday to Thursday and
   // "Weekend Notes" Friday to Sunday, so it names what it will generate.
   weekendNotesTitle: string;
+  // Multi-venue: any user, any number of venues. A dropdown to switch
+  // between saved venues, add a new one, remove the current one.
+  venues: { id: string; name: string }[];
+  activeVenueId: string;
+  onSwitchVenue: (id: string) => void;
+  onAddVenue: () => void;
+  onRemoveVenue: (id: string) => void;
+  onFullReset: () => void;
 }
 export default function Toolbar({
   venue, bookingCount, role, displayName, editingEnabled, markupMode, showHidden, paintMode, paintSalespersonId, paintApplyAll, salespeople, filterSalespersonId, error, revision,
   saving, linkedFiles, editorLockName,
   onToggleEditing, onToggleShowHidden, onTogglePaintMode, onPaintSalespersonChange, onPaintApplyAllChange, onFilterSalespersonChange, onSetMarkupMode, onOpenConfiguration,
-  onRoleChange, onDisplayNameChange, onSaveAndRefresh, onToday, onOpenLinkFiles, onOpenPrint, onImportTimes, onImportJobs, jobsCount, onClearJobs, textNoteCount, arrowCount, onClearTextNotes, onClearArrows, onExportWeekendNotes, weekendNotesTitle
+  onRoleChange, onDisplayNameChange, onSaveAndRefresh, onToday, onOpenLinkFiles, onOpenPrint, onImportTimes, onImportJobs, jobsCount, onClearJobs, textNoteCount, arrowCount, onClearTextNotes, onClearArrows, onExportWeekendNotes, weekendNotesTitle,
+  venues, activeVenueId, onSwitchVenue, onAddVenue, onRemoveVenue, onFullReset
 }: Props) {
   return (
     <header className="toolbar">
       <strong>{venue?.name || 'Venue Booking Whiteboard'}</strong>
+      {/* Venue dropdown: switch between multiple venues (non-destructive) */}
+      <select
+        value={activeVenueId}
+        onChange={event => onSwitchVenue(event.target.value)}
+        aria-label="Venue"
+        title="Switch venue"
+      >
+        {venues.length === 0 && <option value="">No venue</option>}
+        {venues.map(v => <option key={v.id} value={v.id}>{v.name || 'Untitled venue'}</option>)}
+      </select>
+      <button onClick={onAddVenue} title="Set up a new venue">+ Venue</button>
+      {activeVenueId && <button onClick={() => onRemoveVenue(activeVenueId)} title="Remove this venue (other venues and files on disk are untouched)">Remove venue</button>}
       <select value={role} onChange={event => onRoleChange(event.target.value as BoardRole)} aria-label="User role">
         <option value="viewer">Viewer</option>
         <option value="editor">Editor</option>

@@ -56,6 +56,14 @@ export default function ImportReviewPanel({ result, hasDuplicate, canUndoLink, o
             {result.comparison.summary.disappeared} disappeared · {result.comparison.summary.unchanged} unchanged
           </p>
           {hasDuplicate && <p className="duplicate-warning">This file has the same content fingerprint as the most recent import.</p>}
+          {result.rowErrors && result.rowErrors.length > 0 && (
+            <details className="row-errors">
+              <summary>{result.rowErrors.length} {result.rowErrors.length === 1 ? 'row' : 'rows'} could not be read and {result.rowErrors.length === 1 ? 'was' : 'were'} skipped</summary>
+              <ul>
+                {result.rowErrors.map(e => <li key={e.row}>Row {e.row}: {e.reason}</li>)}
+              </ul>
+            </details>
+          )}
           <p>Untick a disappeared booking to keep it on the board. Untick a matched new booking to keep the previous booking instead.</p>
           <p><button onClick={selectAll}>Select all</button> <button onClick={selectNone}>Select none</button></p>
         </header>

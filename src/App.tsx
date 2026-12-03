@@ -8,10 +8,13 @@ import SetupWizard from './components/SetupWizard';
 import Toolbar from './components/Toolbar';
 import ConfigurationPage from './components/ConfigurationPage';
 import { BoardRole, Booking, EditorLock, JobEntry, MarkupItem } from './types';
+import { newId } from './lib/id';
 import {
   ImportResult,
   parseBookingWorkbook,
-  savePreviousImport
+  savePreviousImport,
+  readPreviousImport,
+  readBoardCache
 } from './lib/bookingImport';
 import { BookingChange, compareImports } from './lib/importComparison';
 import { mergeMatchedBooking } from './lib/reviewApply';
@@ -25,6 +28,7 @@ import {
   downloadSharedFile,
   hasFileSystemAccess,
   loadLinkedHandle,
+  migrateLinkedKey,
   parseSharedFile,
   pickLinkedFile,
   pickLinkedFileToSave,
@@ -37,69 +41,97 @@ import {
 } from './lib/sharedFile';
 import { parseVenueConfig } from './lib/venueConfig';
 import { boardSettings, readConfiguration } from './lib/configuration';
-const MARKUP_KEY = 'whiteboard-markup';
-const WELCOME_DISMISSED_KEY = 'whiteboard-welcome-dismissed';
-const VENUE_YAML_KEY = 'whiteboard-venue-yaml';
-const ROLE_KEY = 'whiteboard-role';
-const DISPLAY_NAME_KEY = 'whiteboard-display-name';
-const EDITOR_SESSION_KEY = 'whiteboard-editor-session';
+import {
+  VenueRegistry, SharedVenueEntry, emptyRegistry, canSeeAllVenues, mergeVenues,
+  readRegistryFile, writeRegistryFile, upsertVenue, removeVenueFromRegistry,
+  REGISTRY_FORMAT, REGISTRY_VERSION, REGISTRY_HANDLE_KEY, CAN_SEE_ALL_VENUES_KEY
+} from './lib/venueRegistry';
+import {
+  VenueRecord, VenueId, newVenueId, loadVenues, saveVenues, loadActiveVenueId, saveActiveVenueId,
+  markupKey, boardCacheKey, revisionKey, previousImportKey, roleKey, editorSessionKey, venueYamlKey,
+  clearVenueStorage, clearAllAppStorage, migrateLegacyVenue,
+  linkedKey, LINKED_BOARD, LINKED_YAML, LINKED_BOOKINGS, LEGACY_LINKED_KEYS,
+  WELCOME_DISMISSED_KEY, DISPLAY_NAME_KEY
+} from './lib/venueStore';
 // The editor lock: only one editor at a time. The lock lives in the
 // shared board file and is refreshed every 30s while someone is the
 // editor; a lock older than this is stale and can be taken over, so a
 // browser that closed without releasing does not lock everyone out.
 const EDITOR_LOCK_TTL_MS = 120000;
 const EDITOR_LOCK_HEARTBEAT_MS = 30000;
-const BOARD_CACHE_KEY = 'whiteboard-board-cache';
-const REVISION_KEY = 'whiteboard-board-revision';
-function startup() {
+const LINKED_DB_NAME = 'whiteboard-linked-files';
+// Wrap a pre-multi-venue single venue into a VenueRecord (keyed per
+// venue, nothing carried across), then read the registry + active id.
+function startup(): { venues: VenueRecord[]; activeId: VenueId | ''; error: string | null } {
   try {
-    const text = localStorage.getItem(VENUE_YAML_KEY) || '';
-    if (text) readConfiguration(text);
-    return { text, error: null as string | null };
+    migrateLegacyVenue(text => { try { return parseVenueConfig(text).name; } catch { return 'Venue'; } });
+    const venues = loadVenues();
+    const activeId = loadActiveVenueId(venues);
+    const active = venues.find(v => v.id === activeId);
+    if (active) readConfiguration(active.yaml); // validate; throws -> error
+    return { venues, activeId, error: null };
   } catch (e) {
-    return { text: '', error: e instanceof Error ? e.message : String(e) };
+    const venues = loadVenues();
+    return { venues, activeId: loadActiveVenueId(venues), error: e instanceof Error ? e.message : String(e) };
   }
 }
-function storedMarkup(): MarkupItem[] {
+function storedMarkup(id: VenueId): MarkupItem[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(MARKUP_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(markupKey(id)) || '[]');
     return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  } catch { return []; }
 }
-function storedBoard(): Booking[] {
+function storedBoard(id: VenueId): Booking[] {
   try {
-    const parsed = JSON.parse(localStorage.getItem(BOARD_CACHE_KEY) || '[]');
+    const parsed = JSON.parse(localStorage.getItem(boardCacheKey(id)) || '[]');
     return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
-  }
+  } catch { return []; }
+}
+function storedRole(id: VenueId): BoardRole {
+  try {
+    const stored = localStorage.getItem(roleKey(id));
+    // The old 'master' role is gone; a stored one falls back to editor.
+    if (stored === 'master') return 'editor';
+    return stored === 'viewer' || stored === 'editor' ? stored : 'viewer';
+  } catch { return 'viewer'; }
 }
 export default function App() {
   const [initial] = useState(startup);
-  const [yamlText, setYamlText] = useState(initial.text);
-  const venue = useMemo(() => yamlText ? parseVenueConfig(yamlText) : null, [yamlText]);
-  const settings = useMemo(() => yamlText ? boardSettings(readConfiguration(yamlText)) : null, [yamlText]);
+  // Multi-venue registry. A stable venueId keys all per-venue state;
+  // switching venues never crosses streams. Any user, any number.
+  const [venues, setVenues] = useState<VenueRecord[]>(initial.venues);
+  const [activeVenueId, setActiveVenueId] = useState<VenueId | ''>(initial.activeId);
+  const activeVenue = venues.find(v => v.id === activeVenueId) || null;
+  const yamlText = activeVenue?.yaml ?? '';
+  // True while a venue switch is in flight: persistence + auto-save
+  // effects no-op so nothing from one venue is written into another.
+  const switchingRef = useRef(false);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  // Defensive: a stored venue YAML that no longer validates must not
+  // crash the render; show no venue instead (error surfaces separately).
+  const venue = useMemo(() => {
+    if (!yamlText) return null;
+    try { return parseVenueConfig(yamlText); } catch { return null; }
+  }, [yamlText]);
+  const settings = useMemo(() => {
+    if (!yamlText) return null;
+    try { return boardSettings(readConfiguration(yamlText)); } catch { return null; }
+  }, [yamlText]);
   const roomBaseWidths = useMemo(
     () => venue?.rooms.map(room => settings?.room_widths[settings.room_types[room.id.trim()] || 'other'] || 175),
     [venue, settings]
   );
-  const [role, setRole] = useState<BoardRole>(() => {
-    const stored = localStorage.getItem(ROLE_KEY);
-    // The old 'master' and 'contributor' roles are gone; a stored one
-    // falls back to viewer.
-    if (stored === 'master') return 'editor';
-    return stored === 'viewer' || stored === 'editor' ? stored : 'viewer';
-  });
-  // The editor lock, as this browser last saw it. A session id that
-  // survives reloads, so this browser recognises its own lock after a
-  // refresh instead of thinking someone else holds it.
-  const [editorSessionId] = useState(() => {
-    const stored = localStorage.getItem(EDITOR_SESSION_KEY);
+  const [role, setRole] = useState<BoardRole>(() => initial.activeId ? storedRole(initial.activeId) : 'viewer');
+  // The editor lock, as this browser last saw it. A per-venue session
+  // id that survives reloads, so this browser recognises its own lock
+  // after a refresh instead of thinking someone else holds it.
+  const [editorSessionId, setEditorSessionId] = useState<string>(() => {
+    if (!initial.activeId) return newId();
+    const key = editorSessionKey(initial.activeId);
+    const stored = localStorage.getItem(key);
     if (stored) return stored;
-    const id = crypto.randomUUID();
-    localStorage.setItem(EDITOR_SESSION_KEY, id);
+    const id = newId();
+    localStorage.setItem(key, id);
     return id;
   });
   const [editorLock, setEditorLock] = useState<EditorLock | null>(null);
@@ -113,13 +145,13 @@ export default function App() {
   // The name shown on the editor lock, so other devices can see who is
   // editing. It falls back to the old contributor name when present.
   const [displayName, setDisplayName] = useState(() => localStorage.getItem(DISPLAY_NAME_KEY) || localStorage.getItem('whiteboard-contributor-name') || 'Editor');
-  const [bookings, setBookings] = useState<Booking[]>(storedBoard);
+  const [bookings, setBookings] = useState<Booking[]>(() => initial.activeId ? storedBoard(initial.activeId) : []);
   const [selectedBookingId, setSelectedBookingId] = useState<string | null>(null);
   const [lastImport, setLastImport] = useState<ImportResult | null>(null);
   const [pendingReview, setPendingReview] = useState<ImportResult | null>(null);
   const [linkHistory, setLinkHistory] = useState<ImportResult[]>([]);
-  const [revision, setRevision] = useState<number>(() => Number(localStorage.getItem(REVISION_KEY)) || 1);
-  const [markup, setMarkup] = useState<MarkupItem[]>(storedMarkup);
+  const [revision, setRevision] = useState<number>(() => initial.activeId ? (Number(localStorage.getItem(revisionKey(initial.activeId))) || 1) : 1);
+  const [markup, setMarkup] = useState<MarkupItem[]>(() => initial.activeId ? storedMarkup(initial.activeId) : []);
   const [editingEnabled, setEditingEnabled] = useState(false);
   const [markupMode, setMarkupMode] = useState<'none' | 'text' | 'arrow'>('none');
   // Show hidden bookings on the board (faded, dashed) even while the
@@ -163,7 +195,7 @@ export default function App() {
   // no venue YAML has ever been stored and the welcome has not been
   // dismissed — the welcome offers it instead of the empty board.
   const [setupWizardOpen, setSetupWizardOpen] = useState(false);
-  const [welcomeOpen, setWelcomeOpen] = useState(() => !initial.text && !localStorage.getItem(WELCOME_DISMISSED_KEY));
+  const [welcomeOpen, setWelcomeOpen] = useState(() => !initial.activeId && !localStorage.getItem(WELCOME_DISMISSED_KEY));
   const dismissWelcome = () => {
     localStorage.setItem(WELCOME_DISMISSED_KEY, '1');
     setWelcomeOpen(false);
@@ -217,64 +249,99 @@ export default function App() {
   // the app. A stored handle is only reused when the browser still
   // grants permission for it; otherwise it stays unlinked and the Link
   // files button shows red until it is linked again.
-  useEffect(() => {
-    if (!hasFileSystemAccess()) return;
-    let cancelled = false;
-    (async () => {
-      const entries: { key: 'board' | 'yaml' | 'bookings'; ref: React.MutableRefObject<LinkedFileHandle | null>; mode: 'read' | 'readwrite' }[] = [
-        { key: 'board', ref: boardHandleRef, mode: 'readwrite' },
-        { key: 'yaml', ref: yamlHandleRef, mode: 'readwrite' },
-        { key: 'bookings', ref: bookingsHandleRef, mode: 'read' }
-      ];
-      for (const { key, ref, mode } of entries) {
-        try {
-          const handle = await loadLinkedHandle(key);
-          if (!handle || cancelled) continue;
-          const stored = handle as StoredFileHandle;
-          const permission = typeof stored.queryPermission === 'function'
-            ? await stored.queryPermission({ mode })
-            : 'granted';
-          if (permission !== 'granted') continue;
-          ref.current = handle;
-          setLinkedFiles(current => ({ ...current, [key]: handle.name }));
-        } catch {
-          // A stored handle that cannot be read stays unlinked.
+  // Restore this venue's linked files (per-venue IndexedDB keys). On a
+  // venue switch the linked-files hook below re-runs for the incoming id.
+  const restoreLinkedForVenue = async (id: VenueId, cancelledRef: { current: boolean }) => {
+    if (!hasFileSystemAccess() || !id) return;
+    const entries: { kind: string; storeKey: string; ref: React.MutableRefObject<LinkedFileHandle | null>; mode: 'read' | 'readwrite'; field: 'board' | 'yaml' | 'bookings' }[] = [
+      { kind: LINKED_BOARD, storeKey: linkedKey(LINKED_BOARD, id), ref: boardHandleRef, mode: 'readwrite', field: 'board' },
+      { kind: LINKED_YAML, storeKey: linkedKey(LINKED_YAML, id), ref: yamlHandleRef, mode: 'readwrite', field: 'yaml' },
+      { kind: LINKED_BOOKINGS, storeKey: linkedKey(LINKED_BOOKINGS, id), ref: bookingsHandleRef, mode: 'read', field: 'bookings' }
+    ];
+    for (const { storeKey, ref, mode, field } of entries) {
+      try {
+        const handle = await loadLinkedHandle(storeKey);
+        if (!handle || cancelledRef.current) continue;
+        const stored = handle as StoredFileHandle;
+        const permission = typeof stored.queryPermission === 'function'
+          ? await stored.queryPermission({ mode })
+          : 'granted';
+        if (permission !== 'granted') continue;
+        ref.current = handle;
+        setLinkedFiles(current => ({ ...current, [field]: handle.name }));
+      } catch { /* A stored handle that cannot be read stays unlinked. */ }
+    }
+    // Re-read THIS venue's shared board so its own jobs list, lock and
+    // board are restored; nothing is written back until we've read, so
+    // a per-venue jobs list can't be persisted as empty by a reload.
+    if (boardHandleRef.current && !cancelledRef.current) {
+      switchingRef.current = true;
+      try {
+        const shared = await readSharedFileFromHandle(boardHandleRef.current);
+        if (!cancelledRef.current) {
+          setBookings(shared.bookings);
+          setMarkup(shared.markup || []);
+          setRevision(shared.revision);
+          setJobs(shared.jobs || []);
+          setJobsImportedAt(shared.jobsImportedAt || null);
+          setEditorLock(shared.editorLock ?? null);
         }
+      } catch { /* board unreadable; keep keyed cache */ }
+      window.setTimeout(() => { switchingRef.current = false; }, 0);
+    }
+  };
+  // One-time migration of legacy global linked handles to per-venue keys.
+  const legacyMigratedRef = useRef(false);
+  useEffect(() => {
+    if (!hasFileSystemAccess() || legacyMigratedRef.current || !activeVenueId) return;
+    legacyMigratedRef.current = true;
+    (async () => {
+      for (const legacy of LEGACY_LINKED_KEYS) {
+        const kind = legacy; // 'board' | 'yaml' | 'bookings'
+        try { await migrateLinkedKey(kind, linkedKey(kind, activeVenueId)); } catch { /* ignore */ }
       }
     })();
-    return () => { cancelled = true; };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeVenueId]);
+  // Restore linked files on mount and whenever the active venue changes.
   useEffect(() => {
-    try {
-      localStorage.setItem(MARKUP_KEY, JSON.stringify(markup));
-    } catch {
-      setError('Markup could not be saved in this browser. It remains available until this page is closed.');
-    }
-  }, [markup]);
+    if (!hasFileSystemAccess()) return;
+    const cancelledRef = { current: false };
+    (async () => { await restoreLinkedForVenue(activeVenueId, cancelledRef); })();
+    return () => { cancelledRef.current = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeVenueId]);
+  // Per-venue persistence. Writes go to `<base>:<venueId>`; nothing is
+  // written across venues, and nothing is written mid-switch.
   useEffect(() => {
-    localStorage.setItem(ROLE_KEY, role);
-  }, [role]);
+    if (switchingRef.current || !activeVenueId) return;
+    try { localStorage.setItem(markupKey(activeVenueId), JSON.stringify(markup)); }
+    catch { setError('Markup could not be saved in this browser. It remains available until this page is closed.'); }
+  }, [markup, activeVenueId]);
   useEffect(() => {
+    if (switchingRef.current || !activeVenueId) return;
+    localStorage.setItem(roleKey(activeVenueId), role);
+  }, [role, activeVenueId]);
+  useEffect(() => {
+    if (switchingRef.current) return;
     localStorage.setItem(DISPLAY_NAME_KEY, displayName);
   }, [displayName]);
   useEffect(() => {
-    try {
-      localStorage.setItem(BOARD_CACHE_KEY, JSON.stringify(bookings));
-    } catch {
-      setError('The local board cache could not be saved in this browser.');
-    }
-  }, [bookings]);
+    if (switchingRef.current || !activeVenueId) return;
+    try { localStorage.setItem(boardCacheKey(activeVenueId), JSON.stringify(bookings)); }
+    catch { setError('The local board cache could not be saved in this browser.'); }
+  }, [bookings, activeVenueId]);
   useEffect(() => {
     // The previous import is what a re-import carries colour, salesperson
     // and other edits from, so it must track the board, not just the last
-    // publish: colour-coding a booking after publishing, then re-importing
-    // the exact same file, lost every colour because the snapshot was
-    // stale. An empty board never wipes it.
-    if (bookings.length) savePreviousImport(bookings);
-  }, [bookings]);
+    // publish. Per-venue keyed; an empty board never wipes it.
+    if (switchingRef.current || !activeVenueId) return;
+    if (bookings.length) savePreviousImport(activeVenueId, bookings);
+  }, [bookings, activeVenueId]);
   useEffect(() => {
-    localStorage.setItem(REVISION_KEY, String(revision));
-  }, [revision]);
+    if (switchingRef.current || !activeVenueId) return;
+    localStorage.setItem(revisionKey(activeVenueId), String(revision));
+  }, [revision, activeVenueId]);
   // Constantly write the board back to its linked file. The editor owns
   // the board file, so only the editor auto-writes it. Debounced, so
   // dragging a colour across several bookings does not write on every
@@ -283,6 +350,11 @@ export default function App() {
   // The editor lock rides along too, so every device can see who is
   // editing.
   useEffect(() => {
+    // Only the ACTIVE venue's editor writes, only to the ACTIVE venue's
+    // own board handle, and never mid-switch. Capture the handle now so
+    // a later venue switch cannot redirect this write into another
+    // venue's board file.
+    if (switchingRef.current) return;
     const handle = boardHandleRef.current;
     if (!handle || role !== 'editor') return;
     const timer = window.setTimeout(() => {
@@ -290,13 +362,21 @@ export default function App() {
         setError(e instanceof Error ? e.message : String(e));
       });
     }, 500);
-    return () => window.clearTimeout(timer);
-  }, [bookings, revision, markup, editorLock, role]);
+    autoSaveTimerRef.current = timer;
+    return () => { window.clearTimeout(timer); if (autoSaveTimerRef.current === timer) autoSaveTimerRef.current = null; };
+  }, [bookings, revision, markup, editorLock, role, jobs, jobsImportedAt, activeVenueId]);
   const saveConfiguration = (text: string, renames: Record<string,string> = {}) => {
     readConfiguration(text);
-    parseVenueConfig(text);
-    localStorage.setItem(VENUE_YAML_KEY, text);
-    setYamlText(text);
+    const parsed = parseVenueConfig(text);
+    // Per-venue storage + update this venue's record; no global key.
+    if (activeVenueId) {
+      localStorage.setItem(venueYamlKey(activeVenueId), text);
+      const id = activeVenueId;
+      const name = parsed.name;
+      const next = venues.map(v => v.id === id ? { ...v, name, yaml: text } : v);
+      setVenues(next);
+      saveVenues(next);
+    }
     // A room renamed in Configuration keeps its bookings and markup:
     // room names are the ids bookings and anchors carry, so follow the
     // rename instead of orphaning them under the old name.
@@ -322,67 +402,142 @@ export default function App() {
     setLinkHistory([]);
     setError(null);
   };
-  // Create a venue from the setup wizard: store the YAML the wizard
-  // built, offer to save it over a file (so it is linked like the
-  // other venues), then import the wizard's file with the new venue.
-  // The bookings file itself came from a file picker, so it has no
-  // handle to link; Link files can link it afterwards.
+  // Non-destructive venue switch. NOTHING from one venue is written
+  // into another; only transient UI is cleared. Cancel any pending
+  // auto-save, swap to the incoming venue's own linked handles, and
+  // load ITS keyed state + own jobs list + own editor lock. Nested
+  // room_mappings, jobs, etc. all come from the incoming venue; one
+  // venue can never resolve through another's config. (Any user, any
+  // number of venues.)
+  const switchVenue = async (id: VenueId, targetVenue?: VenueRecord) => {
+    if (id === activeVenueId) return;
+    const target = targetVenue ?? venues.find(v => v.id === id);
+    if (!target) return;
+    switchingRef.current = true;
+    // cancel a pending auto-save for the outgoing venue
+    if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+    // release this venue's editor lock on disk before leaving (per venue)
+    if (role === 'editor' && boardHandleRef.current) {
+      try { await writeSharedFileToHandle(boardHandleRef.current, createSharedFile(bookings, revision, markup, null, jobs, jobsImportedAt)); } catch { /* ignore */ }
+    }
+    // swap linked handles to the incoming venue's own files
+    boardHandleRef.current = null;
+    yamlHandleRef.current = null;
+    bookingsHandleRef.current = null;
+    setLinkedFiles({ board: null, yaml: null, bookings: null });
+    // load incoming keyed state
+    const nextRole = storedRole(id);
+    let nextBookings = storedBoard(id);
+    let nextMarkup = storedMarkup(id);
+    let nextRevision = Number(localStorage.getItem(revisionKey(id))) || 1;
+    let nextJobs: JobEntry[] = [];
+    let nextJobsImportedAt: string | null = null;
+    let nextLock: EditorLock | null = null;
+    // restore incoming per-venue linked handles + board contents
+    if (hasFileSystemAccess()) {
+      try { const h = await loadLinkedHandle(linkedKey(LINKED_YAML, id)); if (h) { yamlHandleRef.current = h; setLinkedFiles(c => ({ ...c, yaml: h.name })); } } catch { /* unlinked */ }
+      try { const h = await loadLinkedHandle(linkedKey(LINKED_BOOKINGS, id)); if (h) { bookingsHandleRef.current = h; setLinkedFiles(c => ({ ...c, bookings: h.name })); } } catch { /* unlinked */ }
+      try {
+        const h = await loadLinkedHandle(linkedKey(LINKED_BOARD, id));
+        if (h) {
+          boardHandleRef.current = h; setLinkedFiles(c => ({ ...c, board: h.name }));
+          try {
+            const shared = await readSharedFileFromHandle(h);
+            nextBookings = shared.bookings;
+            nextMarkup = shared.markup || [];
+            nextRevision = shared.revision;
+            nextJobs = shared.jobs || [];
+            nextJobsImportedAt = shared.jobsImportedAt || null;
+            nextLock = shared.editorLock ?? null;
+          } catch { /* board unreadable; keep keyed cache */ }
+        }
+      } catch { /* unlinked */ }
+    }
+    // per-venue editor session id
+    let session = localStorage.getItem(editorSessionKey(id));
+    if (!session) { session = newId(); localStorage.setItem(editorSessionKey(id), session); }
+    // clear transient UI; never clear any venue's persisted data
+    setSelectedBookingId(null);
+    setPendingReview(null);
+    setLinkHistory([]);
+    setLastImport(null);
+    setLockConflict(null);
+    setPendingRole(null);
+    setPaintMode(false); setPaintSalespersonId(''); setPaintApplyAll(false); setFilterSalespersonId('');
+    setMarkupMode('none'); setEditingEnabled(false);
+    setEditorSessionId(session);
+    setRole(nextRole);
+    setBookings(nextBookings);
+    setMarkup(nextMarkup);
+    setRevision(nextRevision);
+    setJobs(nextJobs);
+    setJobsImportedAt(nextJobsImportedAt);
+    setEditorLock(nextLock);
+    setActiveVenueId(id);
+    saveActiveVenueId(id);
+    setError(null);
+    // flush effects before re-enabling persistence/auto-save
+    window.setTimeout(() => { switchingRef.current = false; }, 0);
+  };
+  // Create a venue from the setup wizard. A NEW venueId; nothing from
+  // the current venue carries over (bookings, markup, revision, jobs,
+  // previous-import, lock, linked files are all fresh for the new id).
+  // Then import the wizard's file with the new venue.
   const createVenueFromWizard = async (text: string, file: File, dateRange: { start: string; end: string } | null) => {
     readConfiguration(text);
     const venueConfig = parseVenueConfig(text);
-    localStorage.setItem(VENUE_YAML_KEY, text);
-    setYamlText(text);
-    // A new venue is a new venue: the old venue's jobs list does not
-    // carry over. Without this, the Crown jobs list stays in memory and
-    // the auto-save writes it into the new venue's board, so the MCG
-    // inspector offers Crown jobs as possible matches. The blank board
-    // below is empty, but the in-memory list would refill it.
-    setJobs([]);
-    setJobsImportedAt(null);
-    setJobsResult(null);
-    setError(null);
-    setSetupWizardOpen(false);
-    setWelcomeOpen(false);
+    const id = newVenueId();
+    const record: VenueRecord = { id, name: venueConfig.name, createdAt: new Date().toISOString(), yaml: text };
+    switchingRef.current = true;
+    if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+    // fresh per-venue state; clear any stale keyed leftovers for this id
+    clearVenueStorage(id);
+    localStorage.setItem(venueYamlKey(id), text);
+    localStorage.setItem(revisionKey(id), '1');
+    localStorage.removeItem(previousImportKey(id));
+    localStorage.removeItem(boardCacheKey(id));
+    localStorage.removeItem(markupKey(id));
+    const nextVenues = [...venues, record]; setVenues(nextVenues); saveVenues(nextVenues);
+    // Phase 2: register in the shared registry (no machine paths) so everyone can discover it
+    void addVenueToShared(record, { ...(record.name ? { folder: record.name } : {}) });
+    // drop any linked handles inherited from another venue; new venue links its own below
+    boardHandleRef.current = null; yamlHandleRef.current = null; bookingsHandleRef.current = null;
+    setLinkedFiles({ board: null, yaml: null, bookings: null });
+    // jobs list is per venue; never carried over
+    setJobs([]); setJobsImportedAt(null); setJobsResult(null);
+    setBookings([]); setMarkup([]); setRevision(1);
+    setEditorLock(null); setPendingReview(null); setLinkHistory([]); setLastImport(null);
+    setSelectedBookingId(null);
+    setActiveVenueId(id); saveActiveVenueId(id);
+    setError(null); setSetupWizardOpen(false); setWelcomeOpen(false);
     if (hasFileSystemAccess()) {
       try {
         const suggested = `${venueConfig.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'venue'}.yaml`;
         const handle = await pickLinkedFileToSave(suggested, 'Venue YAML', { 'text/yaml': ['.yaml', '.yml'] });
         if (handle) {
-          yamlHandleRef.current = handle;
-          setLinkedFiles(current => ({ ...current, yaml: handle.name }));
-          await saveLinkedHandle('yaml', handle);
-          await writeLinkedFile(handle, text, 'text/yaml');
+          yamlHandleRef.current = handle; setLinkedFiles(c => ({ ...c, yaml: handle.name }));
+          await saveLinkedHandle(linkedKey(LINKED_YAML, id), handle); await writeLinkedFile(handle, text, 'text/yaml');
         }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
-      // A new venue gets its own blank board file, so it never reuses
-      // the old venue's board: an empty board (no bookings, no markup,
-      // revision 1) is saved as a new .json.gz and linked as the board
-      // file, and the wizard import below then populates it.
+      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      // a new venue gets its own blank board file; never reuses another venue's board
       try {
         const venueSlug = venueConfig.name.toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '') || 'venue';
         const handle = await pickLinkedFileToSave(`${venueSlug}-board.json.gz`, 'Whiteboard board', { 'application/gzip': ['.json.gz'] });
         if (handle) {
-          boardHandleRef.current = handle;
-          setLinkedFiles(current => ({ ...current, board: handle.name }));
-          await saveLinkedHandle('board', handle);
-          await writeSharedFileToHandle(handle, createSharedFile([], 1, [], null));
+          boardHandleRef.current = handle; setLinkedFiles(c => ({ ...c, board: handle.name }));
+          await saveLinkedHandle(linkedKey(LINKED_BOARD, id), handle); await writeSharedFileToHandle(handle, createSharedFile([], 1, [], null));
         }
-      } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
-      }
+      } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
     }
+    window.setTimeout(() => { switchingRef.current = false; }, 0);
     try {
-      const result = await parseBookingWorkbook(file, venueConfig, { dateRange });
+      const result = await parseBookingWorkbook(file, venueConfig, { dateRange, previousBookings: [] });
       handleBookingsLoaded(result);
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
-    }
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
   };
   const publish = (approved: Booking[], result: ImportResult | null) => {
     setBookings(approved);
-    savePreviousImport(approved);
+    if (activeVenueId) savePreviousImport(activeVenueId, approved);
     setRevision(current => current + 1);
     if (result) {
       setLastImport(result);
@@ -501,6 +656,12 @@ export default function App() {
     if (role === 'viewer') return;
     setBookings(next);
   };
+  // Markup is only editable by non-viewers; gate at the boundary too,
+  // not just inside MarkupLayer.
+  const handleMarkupChange = (next: MarkupItem[]) => {
+    if (role === 'viewer') return;
+    setMarkup(next);
+  };
   const exportPublishedBoard = () => downloadSharedFile(
     createSharedFile(bookings, revision, markup, editorLock, jobs, jobsImportedAt)
   ).catch(e => setError(e instanceof Error ? e.message : String(e)));
@@ -530,7 +691,7 @@ export default function App() {
         if (!handle) return;
         yamlHandleRef.current = handle;
         setLinkedFiles(current => ({ ...current, yaml: handle.name }));
-        await saveLinkedHandle('yaml', handle);
+        if (activeVenueId) await saveLinkedHandle(linkedKey(LINKED_YAML, activeVenueId), handle);
         await writeLinkedFile(handle, yamlText, 'text/yaml');
         setError(null);
         return;
@@ -560,7 +721,7 @@ export default function App() {
       const shared = await readSharedFileFromHandle(handle);
       boardHandleRef.current = handle;
       setLinkedFiles(current => ({ ...current, board: handle.name }));
-      await saveLinkedHandle('board', handle);
+      if (activeVenueId) await saveLinkedHandle(linkedKey(LINKED_BOARD, activeVenueId), handle);
       setBookings(shared.bookings);
       setRevision(shared.revision);
       setMarkup(shared.markup || []);
@@ -579,62 +740,246 @@ export default function App() {
       if (!handle) return;
       boardHandleRef.current = handle;
       setLinkedFiles(current => ({ ...current, board: handle.name }));
-      await saveLinkedHandle('board', handle);
+      if (activeVenueId) await saveLinkedHandle(linkedKey(LINKED_BOARD, activeVenueId), handle);
       await writeSharedFileToHandle(handle, createSharedFile(bookings, revision, markup, editorLock, jobs, jobsImportedAt));
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   };
+  // Link an existing venue YAML file. Non-destructive: routes into
+  // switch-to-this-venue. If a venue with identical YAML already
+  // exists, switch to it; otherwise create a NEW venue (new venueId,
+  // empty keyed state) — never blend bookings/markup, never inherit
+  // another venue's board handle, never clobber other venue keys.
+  // Links the picked file as this venue's `yaml` handle.
   const linkYamlFile = async () => {
     if (!hasFileSystemAccess()) { setError('This browser cannot link files. Use Chrome or Edge on desktop.'); return; }
     try {
       const handle = await pickLinkedFile({ types: [{ description: 'Venue YAML', accept: { 'text/yaml': ['.yaml', '.yml'] } }] });
       if (!handle) return;
       const text = await (await handle.getFile()).text();
-      readConfiguration(text);
-      parseVenueConfig(text);
+      readConfiguration(text); // validate
+      const parsed = parseVenueConfig(text);
+      const existing = venues.find(v => v.yaml.trim() === text.trim());
+      let id: VenueId;
+      if (existing) {
+        id = existing.id;
+        await switchVenue(id);
+      } else {
+        id = newVenueId();
+        const record: VenueRecord = { id, name: parsed.name, createdAt: new Date().toISOString(), yaml: text };
+        switchingRef.current = true;
+        if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+        clearVenueStorage(id);
+        localStorage.setItem(venueYamlKey(id), text);
+        localStorage.setItem(revisionKey(id), '1');
+        localStorage.removeItem(previousImportKey(id));
+        localStorage.removeItem(boardCacheKey(id));
+        localStorage.removeItem(markupKey(id));
+        const nextVenues = [...venues, record]; setVenues(nextVenues); saveVenues(nextVenues);
+        // Phase 2: register in shared registry (portable names only)
+        void addVenueToShared(record);
+        // do not inherit another venue's board/bookings handle
+        boardHandleRef.current = null; bookingsHandleRef.current = null;
+        setLinkedFiles({ board: null, yaml: null, bookings: null });
+        setBookings([]); setMarkup([]); setRevision(1);
+        setJobs([]); setJobsImportedAt(null); setEditorLock(null);
+        setPendingReview(null); setLinkHistory([]); setLastImport(null); setSelectedBookingId(null);
+        let session = localStorage.getItem(editorSessionKey(id));
+        if (!session) { session = newId(); localStorage.setItem(editorSessionKey(id), session); }
+        setEditorSessionId(session);
+        setRole(storedRole(id));
+        setActiveVenueId(id); saveActiveVenueId(id);
+        window.setTimeout(() => { switchingRef.current = false; }, 0);
+      }
+      // link the picked file as this venue's yaml handle
       yamlHandleRef.current = handle;
       setLinkedFiles(current => ({ ...current, yaml: handle.name }));
-      await saveLinkedHandle('yaml', handle);
-      localStorage.setItem(VENUE_YAML_KEY, text);
-      setYamlText(text);
+      await saveLinkedHandle(linkedKey(LINKED_YAML, id), handle);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  // Delink a venue so another can be set up: forget every linked file,
-  // clear the venue and the board, and re-open the welcome overlay. The
-  // board handle is dropped first, before the bookings are cleared, so
-  // the auto-save cannot write an empty board over the old venue's
-  // board file on disk — the old venue's files stay untouched.
-  const unlinkVenue = async () => {
-    if (!window.confirm('Delink this venue? The board and the venue are cleared, and the files on disk are left untouched.')) return;
-    boardHandleRef.current = null;
-    yamlHandleRef.current = null;
-    bookingsHandleRef.current = null;
+  // Remove THIS venue only (unlinkVenue -> removeVenue). Forget this
+  // venue's linked files + per-venue keys + registry entry; don't
+  // touch any other venue; files on disk are left untouched. The board
+  // handle is dropped first + any pending auto-save cancelled so a
+  // trailing save cannot write over an on-disk board.
+  const removeVenue = async (id: VenueId) => {
+    if (!id) return;
+    if (!window.confirm('Remove this venue? Its linked files are forgotten; anything on disk is left untouched. Other venues are not affected.')) return;
+    switchingRef.current = true;
+    if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+    const wasActive = id === activeVenueId;
+    if (wasActive) { boardHandleRef.current = null; yamlHandleRef.current = null; bookingsHandleRef.current = null; }
     try {
-      await deleteLinkedHandle('board');
-      await deleteLinkedHandle('yaml');
-      await deleteLinkedHandle('bookings');
-    } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      await deleteLinkedHandle(linkedKey(LINKED_BOARD, id));
+      await deleteLinkedHandle(linkedKey(LINKED_YAML, id));
+      await deleteLinkedHandle(linkedKey(LINKED_BOOKINGS, id));
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+    clearVenueStorage(id);
+    await removeFromShared(id);
+    const remaining = venues.filter(v => v.id !== id);
+    setVenues(remaining); saveVenues(remaining);
+    if (wasActive) {
+      const next = remaining[0]?.id ?? '';
+      if (next) { await switchVenue(next); }
+      else {
+        setActiveVenueId(''); saveActiveVenueId('');
+        setBookings([]); setMarkup([]); setJobs([]); setJobsImportedAt(null); setRevision(1);
+        setEditorLock(null); setLinkedFiles({ board: null, yaml: null, bookings: null });
+        setWelcomeOpen(true);
+      }
     }
-    localStorage.removeItem(VENUE_YAML_KEY);
-    localStorage.removeItem(BOARD_CACHE_KEY);
-    localStorage.removeItem(REVISION_KEY);
-    localStorage.removeItem(MARKUP_KEY);
-    localStorage.removeItem(WELCOME_DISMISSED_KEY);
-    setYamlText('');
-    setBookings([]);
-    setMarkup([]);
-    setJobs([]);
-    setJobsImportedAt(null);
-    setRevision(1);
-    setLinkedFiles({ board: null, yaml: null, bookings: null });
-    setWelcomeOpen(true);
     setError(null);
+    window.setTimeout(() => { switchingRef.current = false; }, 0);
+  };
+  // Backwards-compatible name used by the Link files panel.
+  const unlinkVenue = () => removeVenue(activeVenueId || '');
+
+  // ---- Phase 2: shared venue registry (one main setup file) ----
+  // `whiteboard-venues.json` in a globally synced folder lists everyone's
+  // venues. No machine-specific paths; per-venue files stay in each
+  // venue's own synced folder; actual file resolution is per machine.
+  const [sharedRegistry, setSharedRegistry] = useState<VenueRegistry>(emptyRegistry);
+  const registryHandleRef = useRef<LinkedFileHandle | null>(null);
+  const [localCanSeeAll, setLocalCanSeeAll] = useState(() => {
+    try { return localStorage.getItem(CAN_SEE_ALL_VENUES_KEY) === '1'; } catch { return false; }
+  });
+  // restore the registry handle on mount (global key, not per-venue)
+  useEffect(() => {
+    if (!hasFileSystemAccess()) return;
+    (async () => {
+      try {
+        const h = await loadLinkedHandle(REGISTRY_HANDLE_KEY);
+        if (!h) return;
+        registryHandleRef.current = h as LinkedFileHandle;
+        const reg = await readRegistryFile(h as LinkedFileHandle);
+        setSharedRegistry(reg);
+      } catch { /* registry not readable; stay local-only */ }
+    })();
+  }, []);
+  // The trio ("certain users") can see everyone's venues; others see own.
+  const canSeeAll = canSeeAllVenues(displayName, sharedRegistry, localCanSeeAll);
+  const mergedVenues = mergeVenues(venues, sharedRegistry.venues, canSeeAll);
+  const setSeeAllVenues = (on: boolean) => {
+    setLocalCanSeeAll(on);
+    try { localStorage.setItem(CAN_SEE_ALL_VENUES_KEY, on ? '1' : '0'); } catch { /* ignore */ }
+  };
+  // Link the shared manifest (one main setup file) and merge everyone's venues.
+  const linkRegistry = async () => {
+    if (!hasFileSystemAccess()) { setError('Linking files needs Chrome or Edge on a desktop.'); return; }
+    try {
+      const handle = await pickLinkedFile({ types: [{ description: 'Venue registry', accept: { 'application/json': ['.json'] } }] });
+      if (!handle) return;
+      const reg = await readRegistryFile(handle);
+      registryHandleRef.current = handle;
+      await saveLinkedHandle(REGISTRY_HANDLE_KEY, handle);
+      setSharedRegistry(reg);
+      setError(null);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  // Persist the shared manifest (only if linked + browser allows write).
+  const persistRegistry = async (reg: VenueRegistry) => {
+    setSharedRegistry(reg);
+    const handle = registryHandleRef.current;
+    if (!handle) return;
+    try { await writeRegistryFile(handle, reg); } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  // Register a venue in the shared manifest so everyone (the trio) can
+  // discover it. Never stores machine-specific absolute paths.
+  const addVenueToShared = async (record: VenueRecord, extra?: Partial<SharedVenueEntry>) => {
+    const entry: SharedVenueEntry = {
+      id: record.id, name: record.name, addedAt: new Date().toISOString(), addedBy: displayName || undefined,
+      ...(extra?.folder ? { folder: extra.folder } : {}),
+      ...(extra?.yaml ? { yaml: extra.yaml } : {}),
+      ...(extra?.board ? { board: extra.board } : {}),
+      ...(extra?.bookings ? { bookings: extra.bookings } : {})
+    };
+    await persistRegistry(upsertVenue(sharedRegistry, entry));
+  };
+  const removeFromShared = async (id: string) => {
+    if (!sharedRegistry.venues.some(v => v.id === id)) return;
+    await persistRegistry(removeVenueFromRegistry(sharedRegistry, id));
+  };
+  // Adopt a shared-only venue on this machine: register it locally,
+  // restore/link its own files (per machine), then switch to it. No
+  // crossing of streams; the shared manifest has no file contents.
+  const adoptSharedVenue = async (entry: SharedVenueEntry) => {
+    if (venues.some(v => v.id === entry.id)) { await switchVenue(entry.id); return; }
+    switchingRef.current = true;
+    if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+    let yaml = '';
+    // restore this machine's retained `yaml:<id>` handle if present
+    if (hasFileSystemAccess()) {
+      try {
+        const h = await loadLinkedHandle(linkedKey(LINKED_YAML, entry.id));
+        if (h) { yamlHandleRef.current = h; const t = await (await (h as LinkedFileHandle).getFile()).text(); readConfiguration(t); yaml = t; }
+      } catch { /* not linked on this machine */ }
+    }
+    if (!yaml) {
+      // link this venue's YAML file on this machine (its synced local copy)
+      try {
+        const handle = await pickLinkedFile({ types: [{ description: 'Venue YAML', accept: { 'text/yaml': ['.yaml', '.yml'] } }] });
+        if (!handle) { switchingRef.current = false; return; }
+        const t = await (await handle.getFile()).text(); readConfiguration(t); yaml = t;
+        yamlHandleRef.current = handle;
+        if (hasFileSystemAccess()) await saveLinkedHandle(linkedKey(LINKED_YAML, entry.id), handle);
+      } catch (e) { switchingRef.current = false; setError(e instanceof Error ? e.message : String(e)); return; }
+    }
+    const parsed = parseVenueConfig(yaml);
+    const record: VenueRecord = { id: entry.id, name: entry.name || parsed.name, createdAt: new Date().toISOString(), yaml };
+    clearVenueStorage(entry.id);
+    localStorage.setItem(venueYamlKey(entry.id), yaml);
+    localStorage.setItem(revisionKey(entry.id), '1');
+    const nextVenues = [...venues, record]; setVenues(nextVenues); saveVenues(nextVenues);
+    // drop any inherited board/bookings handle; restore this venue's own per machine
+    boardHandleRef.current = null; bookingsHandleRef.current = null;
+    let session = localStorage.getItem(editorSessionKey(entry.id));
+    if (!session) { session = newId(); localStorage.setItem(editorSessionKey(entry.id), session); }
+    setEditorSessionId(session);
+    setBookings([]); setMarkup([]); setRevision(1); setJobs([]); setJobsImportedAt(null); setEditorLock(null);
+    setPendingReview(null); setLinkHistory([]); setLastImport(null); setSelectedBookingId(null);
+    setRole(storedRole(entry.id));
+    await switchVenue(entry.id, record);
+  };
+
+  // FULL RESET (local only). Clears this app's own data on THIS
+  // browser/machine: every `whiteboard-*` localStorage key (all venues,
+  // per-venue keys, registry, legacy, display name, role, session,
+  // welcome) + the whole IndexedDB `whiteboard-linked-files` store +
+  // in-memory state, back to first run. Confirmed + destructive. Does
+  // NOT touch files on disk, shared OneDrive folders, the shared
+  // registry, other machines, or other users. Ordering mirrors
+  // removeVenue: cancel any pending auto-save + drop handles in memory
+  // FIRST so a trailing auto-save can't write empty/partial state over
+  // any on-disk board. Never re-triggers auto-save afterwards.
+  const fullReset = async () => {
+    if (!window.confirm('Full reset? This clears ALL app data in THIS browser for every venue (localStorage + linked-file links + caches). It does NOT delete anything on disk or in shared folders, does not affect other users, and cannot be undone. Continue?')) return;
+    switchingRef.current = true;
+    if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
+    // drop handles in memory before clearing persisted state
+    boardHandleRef.current = null; yamlHandleRef.current = null; bookingsHandleRef.current = null;
+    clearAllAppStorage();
+    try { await new Promise<void>(resolve => { const req = indexedDB.deleteDatabase(LINKED_DB_NAME); req.onsuccess = () => resolve(); req.onerror = () => resolve(); req.onblocked = () => resolve(); }); } catch { /* ignore */ }
+    // also clear any legacy un-namespaced handles, then reset state
+    boardHandleRef.current = null; yamlHandleRef.current = null; bookingsHandleRef.current = null;
+    registryHandleRef.current = null;
+    setSharedRegistry(emptyRegistry()); setLocalCanSeeAll(false);
+    setVenues([]); setActiveVenueId(''); saveActiveVenueId('');
+    setBookings([]); setMarkup([]); setJobs([]); setJobsImportedAt(null); setRevision(1);
+    setEditorLock(null); setPendingReview(null); setLinkHistory([]); setLastImport(null);
+    setSelectedBookingId(null); setLockConflict(null); setPendingRole(null);
+    setPaintMode(false); setPaintSalespersonId(''); setPaintApplyAll(false); setFilterSalespersonId('');
+    setMarkupMode('none'); setEditingEnabled(false); setRole('viewer'); setDisplayName('Editor');
+    setLinkedFiles({ board: null, yaml: null, bookings: null });
+    setEditorSessionId(newId());
+    setTimetargetResult(null); setJobsResult(null); setPrintRange(null); setPrintDialogOpen(false);
+    setConfigurationOpen(false); setSetupWizardOpen(false); setLinkFilesOpen(false);
+    setError(null); setWelcomeOpen(true); setSaving(false);
+    window.setTimeout(() => { switchingRef.current = false; }, 0);
   };
   const linkBookingsFile = async () => {
     if (!hasFileSystemAccess()) { setError('This browser cannot link files. Use Chrome or Edge on desktop.'); return; }
@@ -645,7 +990,7 @@ export default function App() {
       if (!handle) return;
       bookingsHandleRef.current = handle;
       setLinkedFiles(current => ({ ...current, bookings: handle.name }));
-      await saveLinkedHandle('bookings', handle);
+      if (activeVenueId) await saveLinkedHandle(linkedKey(LINKED_BOOKINGS, activeVenueId), handle);
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -669,9 +1014,13 @@ export default function App() {
   const importEventsFile = async () => {
     if (!venue) return;
     try {
+      // match against the ACTIVE VENUE's current board / previous snapshot only
+      const previousBookings = bookings.length
+        ? bookings
+        : (activeVenueId ? (readBoardCache(activeVenueId).length ? readBoardCache(activeVenueId) : (readPreviousImport(activeVenueId)?.bookings || [])) : []);
       const handle = bookingsHandleRef.current;
       if (handle) {
-        handleBookingsLoaded(await parseBookingWorkbook(await handle.getFile(), venue));
+        handleBookingsLoaded(await parseBookingWorkbook(await handle.getFile(), venue, { previousBookings }));
       } else if (hasFileSystemAccess()) {
         // The bookings export can be any file type, so the picker is not
         // filtered to .xls/.xlsx — the reader sniffs the content.
@@ -679,12 +1028,12 @@ export default function App() {
         if (!picked) return;
         bookingsHandleRef.current = picked;
         setLinkedFiles(current => ({ ...current, bookings: picked.name }));
-        await saveLinkedHandle('bookings', picked);
-        handleBookingsLoaded(await parseBookingWorkbook(await picked.getFile(), venue));
+        if (activeVenueId) await saveLinkedHandle(linkedKey(LINKED_BOOKINGS, activeVenueId), picked);
+        handleBookingsLoaded(await parseBookingWorkbook(await picked.getFile(), venue, { previousBookings }));
       } else {
         const file = await pickFileViaInput('');
         if (!file) return;
-        handleBookingsLoaded(await parseBookingWorkbook(file, venue));
+        handleBookingsLoaded(await parseBookingWorkbook(file, venue, { previousBookings }));
       }
       setError(null);
     } catch (e) {
@@ -741,6 +1090,7 @@ export default function App() {
   // Arrows are untouched by clearing notes, and notes are untouched by
   // clearing arrows. The auto-save writes the board out after.
   const clearTextNotes = () => {
+    if (role === 'viewer') return;
     const notes = markup.filter(m => m.type === 'text');
     if (!notes.length) return;
     const timetarget = notes.filter(m => m.source === 'timetarget').length;
@@ -749,6 +1099,7 @@ export default function App() {
     setMarkup(ms => clearMarkupOfType(ms, 'text'));
   };
   const clearArrows = () => {
+    if (role === 'viewer') return;
     const arrows = markup.filter(m => m.type === 'arrow');
     if (!arrows.length) return;
     if (!window.confirm(`Delete all ${arrows.length} arrow${arrows.length === 1 ? '' : 's'} from the board? This cannot be undone.`)) return;
@@ -774,7 +1125,9 @@ export default function App() {
     if (boardHandleRef.current) {
       const shared = await readSharedFileFromHandle(boardHandleRef.current);
       setBookings(shared.bookings);
-      setRevision(shared.revision);
+      // revision is monotonic per venue: a re-read never lowers it
+      // (concurrent editors + write-then-read + per-venue keyed revision)
+      setRevision(current => Math.max(current, shared.revision));
       setMarkup(shared.markup || []);
       setEditorLock(shared.editorLock ?? null);
       setJobs(shared.jobs || []);
@@ -863,6 +1216,16 @@ export default function App() {
         onClearArrows={clearArrows}
         onExportWeekendNotes={exportWeekendNotes}
         weekendNotesTitle={overnightWindow(new Date()).title}
+        venues={mergedVenues.map(v => ({ id: v.id, name: v.name }))}
+        activeVenueId={activeVenueId || ''}
+        onSwitchVenue={(id) => {
+          const m = mergedVenues.find(x => x.id === id);
+          if (m && !m.own && m.shared) { void adoptSharedVenue(m.shared); }
+          else { void switchVenue(id); }
+        }}
+        onAddVenue={() => setSetupWizardOpen(true)}
+        onRemoveVenue={(id) => { void removeVenue(id); }}
+        onFullReset={() => { void fullReset(); }}
       />
       <main className="board-container">
         <BookingGrid
@@ -899,7 +1262,7 @@ export default function App() {
           operableWalls={settings?.operable_walls || []}
           randomEventColours={settings?.random_event_colours ?? false}
           showHiddenBlocks={(editingEnabled && role !== 'viewer') || showHidden}
-          onChange={setMarkup}
+          onChange={handleMarkupChange}
           onClearSelectedBooking={() => setSelectedBookingId(null)}
         />
       </main>
@@ -940,6 +1303,27 @@ export default function App() {
             </tbody></table>
             <p>Linking the bookings export lets Refresh re-read it. The board file is written automatically whenever the editor changes the board.</p>
             <p><button onClick={() => { setSetupWizardOpen(true); setLinkFilesOpen(false); }}>Set up a new venue</button></p>
+            {/* Phase 2: shared registry (one main setup file in a synced folder) */}
+            <hr />
+            <p><strong>Shared venues</strong></p>
+            <p>One shared setup file lists everyone's venues; each venue's bookings + YAML + board stay in its own synced folder. No machine-specific paths; links are per machine.</p>
+            <p>
+              <button onClick={() => { void linkRegistry(); }} disabled={!hasFileSystemAccess()} title={hasFileSystemAccess() ? undefined : 'Needs Chrome or Edge on a desktop'}>Link shared registry…</button>
+              {' '}<span>{sharedRegistry.venues.length} shared venue{sharedRegistry.venues.length === 1 ? '' : 's'}</span>
+            </p>
+            <p>
+              <label className="checkbox" title="See everyone's venues, not just your own (trust-based; no backend auth)">
+                <input type="checkbox" checked={canSeeAll} disabled={(sharedRegistry.multiVenueAdmins || []).some(a => a.trim().toLowerCase() === (displayName || '').trim().toLowerCase())} onChange={e => setSeeAllVenues(e.target.checked)} />
+                See everyone's venues{canSeeAll ? '' : ' (not enabled)'}
+              </label>
+            </p>
+            <p>
+              <button
+                style={{ backgroundColor: '#c62828', borderColor: '#c62828', color: '#fff' }}
+                title="Clear ALL app data in this browser for every venue (localStorage + linked files). Nothing on disk or shared is deleted; other users are not affected. Cannot be undone."
+                onClick={() => { void fullReset(); }}
+              >Full reset…</button>
+            </p>
             <footer>
               <button onClick={() => setLinkFilesOpen(false)}>Done</button>
             </footer>
@@ -1078,3 +1462,4 @@ export default function App() {
     </div>
   );
 }
+

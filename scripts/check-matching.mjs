@@ -35,7 +35,9 @@ try {
       join(root, 'src/lib/docx.ts'),
       join(root, 'src/lib/weekendNotes.ts'),
       join(root, 'src/lib/notePlacement.ts'),
-      join(root, 'src/lib/markup.ts')
+      join(root, 'src/lib/markup.ts'),
+      join(root, 'src/lib/venueStore.ts'),
+      join(root, 'src/lib/venueRegistry.ts')
     ],
     outdir: dir,
     bundle: true,
@@ -54,7 +56,9 @@ try {
   const { bookingId, identityKey, matchJobNumber } = await import(pathToFileURL(join(dir, 'bookingIdentity.js')).href);
   const { parseVenueConfig, resolveRooms, expandMappingMembers } = await import(pathToFileURL(join(dir, 'venueConfig.js')).href);
   const { detectHeaderRow, headerCandidates, suggestFieldMapping, detectRoomSeparator, splitRoomValue, roomParts, dataRecords, columnValues, countInRange, buildVenueDoc, buildVenueYaml, previewRow } = await import(pathToFileURL(join(dir, 'wizard.js')).href);
-  const { sheetRecords, parseMultiDayDays } = await import(pathToFileURL(join(dir, 'bookingImport.js')).href);
+  const { sheetRecords, parseMultiDayDays, parseBookingWorkbook } = await import(pathToFileURL(join(dir, 'bookingImport.js')).href);
+  const { venueKey, linkedKey, venueYamlKey, boardCacheKey, markupKey, revisionKey, previousImportKey, roleKey, editorSessionKey, VENUE_KEY_BASES } = await import(pathToFileURL(join(dir, 'venueStore.js')).href);
+  const { parseRegistry, canSeeAllVenues, mergeVenues, upsertVenue, removeVenueFromRegistry, emptyRegistry, REGISTRY_FORMAT, REGISTRY_VERSION } = await import(pathToFileURL(join(dir, 'venueRegistry.js')).href);
   const { findTimetargetColumns, resolveTimetargetRoom, resolveTimetargetRooms, normalizeTimetargetArea, shortFunctionName, eventMatchesEvent, timetargetNoteKey, timetargetNoteText, parseTimetargetWorkbook, applyTimetargetRows } = await import(pathToFileURL(join(dir, 'timetargetImport.js')).href);
   const { findJobsColumns, jobArea, jobEvent, jobNameScore, salesPersonMatches, jobSalesperson, findJobCandidates, parseJobsWorkbook } = await import(pathToFileURL(join(dir, 'jobsImport.js')).href);
   const { overnightWindow, headerRangeLabel, headerTableDays, parseHhmm, roomDisplayName, roomGroupName, collectOvernightItems, buildWeekendNotesDocx } = await import(pathToFileURL(join(dir, 'weekendNotes.js')).href);
@@ -250,9 +254,26 @@ try {
   check('MM/DD/YYYY parses month-first', dateValue('11/19/2026', false, 'MM/DD/YYYY') === '2026-11-19');
   throws('month-first date read as day-first throws', () => dateValue('11/19/2026', false, 'DD/MM/YYYY'));
   throws('impossible ISO month throws', () => dateValue('2026-13-01', false));
+  // Phase 0: reject impossible calendar dates (day-in-month + leap year),
+  // not just month 1-12/day 1-31, so nothing reaches date-fns as Invalid Date.
+  throws('Feb 31 throws', () => dateValue('2026-02-31', false));
+  throws('Feb 30 throws', () => dateValue('2026-02-30', false));
+  throws('non-leap Feb 29 throws', () => dateValue('2026-02-29', false));
+  throws('non-leap Feb 29 day-first throws', () => dateValue('29/02/2026', false, 'DD/MM/YYYY'));
+  throws('April 31 throws', () => dateValue('2026-04-31', false));
+  throws('ISO day 00 throws', () => dateValue('2026-01-00', false));
+  throws('ISO day 32 throws', () => dateValue('2026-01-32', false));
+  check('leap-day Feb 29 parses', dateValue('2024-02-29', false) === '2024-02-29');
+  check('leap-day Feb 29 day-first parses', dateValue('29/02/2024', false, 'DD/MM/YYYY') === '2024-02-29');
+  check('Feb 28 parses', dateValue('2026-02-28', false) === '2026-02-28');
+  check('April 30 parses', dateValue('2026-04-30', false) === '2026-04-30');
+  check('century non-leap Feb 29 throws', (() => { try { dateValue('1900-02-29', false); return false; } catch { return true; } })());
+  check('400-year leap Feb 29 parses', dateValue('2000-02-29', false) === '2000-02-29');
   check('6:30 PM parses to 18:30', timeValue('6:30 PM') === '18:30');
   check('Excel fraction 0.5 parses to 12:00', timeValue(0.5) === '12:00');
   throws('25:99 throws', () => timeValue('25:99'));
+  throws('blank time throws', () => timeValue(''));
+  throws('whitespace time throws', () => timeValue('   '));
 
   // --- Salesperson colours ---
   const palette = [{ id: 'sp-1', name: 'Alex', colour: '#3366cc' }];
@@ -1489,6 +1510,143 @@ try {
   // header only — no children are rendered twice.
   const ctr3 = configTableRows(['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3', 'River Room 1'], { Palladium: ['Palladium A', 'Palladium B', 'Palladium C1', 'Palladium C2', 'Palladium C3'], 'Palladium A & B': ['Palladium A', 'Palladium B'], 'Palladium C': ['Palladium C1', 'Palladium C2', 'Palladium C3'] });
   check('config table renders a group row for subset combined rooms', ctr3.map(r => `${r.kind}:${r.name}`).join('|') === 'group:Palladium|child:Palladium A|child:Palladium B|child:Palladium C1|child:Palladium C2|child:Palladium C3|room:River Room 1|group:Palladium A & B|group:Palladium C', JSON.stringify(ctr3));
+
+  // Phase 0: one unreadable row is skipped + reported, never aborts the
+  // whole import; an impossible date or blank time in one row keeps the rest.
+  {
+    const testVenue = {
+      name: 'Test', rooms: [{ id: 'Room 1', name: 'Room 1', order: 0 }],
+      fields: { booking_name: 'Title', activity_name: 'Activity', event_date: 'Date', start_time: 'Start', end_time: 'End', room_name: 'Room', booking_status: 'Status' },
+      dateFormat: 'YYYY-MM-DD', headerRow: 1, roomSeparator: '', unassignedRoom: '',
+      display: { primaryLabel: 'booking_name', secondaryLabel: 'activity_name', suppressSecondaryWhenEqual: true, allowedStatuses: [] },
+      excludedRooms: [], aliases: {}, mappings: {}, timetargetAreas: {}, afterHoursContact: ''
+    };
+    const aoa = [
+      ['Title', 'Activity', 'Date', 'Start', 'End', 'Room', 'Status'],
+      ['Good Event', 'x', '2026-01-10', '10:00', '11:00', 'Room 1', ''],
+      ['Impossible Date', 'x', '2026-02-31', '10:00', '11:00', 'Room 1', ''],
+      ['Blank End', 'x', '2026-01-11', '10:00', '', 'Room 1', ''],
+      ['Bad Time', 'x', '2026-01-12', 'nope', '11:00', 'Room 1', '']
+    ];
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet(aoa), 'Sheet1');
+    const bytes = XLSX.write(wb, { type: 'array', bookType: 'xlsx' });
+    const file = new File([bytes], 'test.xlsx');
+    const result = await parseBookingWorkbook(file, testVenue);
+    check('one bad row does not abort import', result.bookings.length === 1 && result.bookings[0].title === 'Good Event', JSON.stringify(result.bookings));
+    check('unreadable rows are reported, not silently dropped', (result.rowErrors || []).length === 3, JSON.stringify(result.rowErrors));
+    check('row errors carry row number + reason', (result.rowErrors || []).every(e => typeof e.row === 'number' && typeof e.reason === 'string'));
+  }
+
+  // Phase 1: per-venue keying. All state is namespaced by a stable
+  // venueId (not name, not path); switching venues can't cross streams.
+  check('venueKey namespaces base by id', venueKey('whiteboard-markup', 'v1') === 'whiteboard-markup:v1');
+  check('two venues get distinct keys', venueKey('whiteboard-board-cache', 'a') !== venueKey('whiteboard-board-cache', 'b'));
+  check('per-venue keys cover all bases', VENUE_KEY_BASES.every(b => typeof venueKey(b, 'x') === 'string' && venueKey(b, 'x').endsWith(':x')));
+  check('venueYamlKey per venue', venueYamlKey('v1') === 'whiteboard-venue-yaml:v1');
+  check('boardCacheKey per venue', boardCacheKey('v1') === 'whiteboard-board-cache:v1');
+  check('markupKey per venue', markupKey('v1') === 'whiteboard-markup:v1');
+  check('revisionKey per venue', revisionKey('v1') === 'whiteboard-board-revision:v1');
+  check('previousImportKey per venue', previousImportKey('v1') === 'whiteboard-previous-import:v1');
+  check('roleKey per venue', roleKey('v1') === 'whiteboard-role:v1');
+  check('editorSessionKey per venue', editorSessionKey('v1') === 'whiteboard-editor-session:v1');
+  check('linkedKey namespaces handle kind by id', linkedKey('board', 'v1') === 'board:v1' && linkedKey('yaml', 'v1') === 'yaml:v1' && linkedKey('bookings', 'v1') === 'bookings:v1');
+  check('linkedKey separates venues', linkedKey('board', 'a') !== linkedKey('board', 'b'));
+  // parsed venue carries timeline_items; no global-storage read
+  check('timeline_items parsed onto venue', JSON.stringify(parseVenueConfig('rooms:\n  order: [Room 1]\ntimeline_items: [Bump In, Bump Out]\n').timelineItems) === JSON.stringify(['Bump In', 'Bump Out']));
+  check('timelineItems defaults empty', JSON.stringify(parseVenueConfig('rooms:\n  order: [Room 1]\n').timelineItems) === '[]');
+  // nested room_mappings are per venue (not shared across venues)
+  const venueA = parseVenueConfig('rooms:\n  order: [Palladium, Palladium C1, Palladium C2, Palladium C3]\n  room_mappings:\n    Palladium: [Palladium C1, Palladium C2, Palladium C3]\n');
+  const venueB = parseVenueConfig('rooms:\n  order: [West Inn 1, West Inn 2, West Inn 3]\n  room_mappings:\n    West Inn 3: [West Inn 1, West Inn 2]\n');
+  check('nested mapping resolves within its own venue', JSON.stringify(resolveRooms('Palladium', venueA)) === JSON.stringify(['Palladium C1', 'Palladium C2', 'Palladium C3']));
+  check('a venue cannot resolve through another venue mapping', JSON.stringify(resolveRooms('West Inn 3', venueA)) === JSON.stringify([]) && JSON.stringify(resolveRooms('Palladium', venueB)) === JSON.stringify([]));
+
+  // Phase 2: shared venue registry. One main setup file; identity +
+  // portable relative names only (no machine-specific absolute paths);
+  // certain users can see everyone's venues; nothing crosses venues.
+  {
+    const reg = parseRegistry(JSON.stringify({
+      format: 'whiteboard-venues', version: 1,
+      venues: [
+        { id: 'v1', name: 'Crown Melbourne', folder: 'CrownMelb', yaml: 'crown_melb.yaml', board: 'crown-board.json.gz', addedBy: 'me' },
+        { id: 'v1', name: 'dup id dropped' },
+        { id: 'v2', name: 'MCG', folder: 'C:\\Users\\x\\OneDrive\\MCG', yaml: 'C:\\a\\b\\mcg.yaml', board: '/abs/path/board.json.gz' },
+        { id: '', name: 'no id dropped' },
+        { id: 'v3', name: '' }
+      ],
+      multiVenueAdmins: ['me', 'manager', 'parallel-manager']
+    }));
+    check('registry format + version', reg.format === REGISTRY_FORMAT && reg.version === REGISTRY_VERSION && REGISTRY_FORMAT === 'whiteboard-venues' && REGISTRY_VERSION === 1);
+    check('duplicate id + missing id + empty name dropped', reg.venues.length === 2 && reg.venues.map(v => v.id).join(',') === 'v1,v2');
+    check('stable id preserved', reg.venues[0].id === 'v1');
+    check('portable relative folder kept', reg.venues[0].folder === 'CrownMelb');
+    check('no machine-specific absolute paths in shared manifest', !JSON.stringify(reg).includes('C:\\\\') && !JSON.stringify(reg).includes('OneDrive') && reg.venues[1].folder === 'MCG');
+    check('filenames reduced to base name', reg.venues[1].yaml === 'mcg.yaml' && reg.venues[1].board === 'board.json.gz');
+    check('multiVenueAdmins trio', JSON.stringify(reg.multiVenueAdmins) === JSON.stringify(['me', 'manager', 'parallel-manager']));
+    let threw = false; try { parseRegistry(JSON.stringify({ format: 'nope', venues: [] })); } catch { threw = true; }
+    check('wrong registry format rejected', threw);
+  }
+  check('emptyRegistry shape', emptyRegistry().format === REGISTRY_FORMAT && emptyRegistry().version === REGISTRY_VERSION && emptyRegistry().venues.length === 0);
+  // canSeeAllVenues: certain users only; trust-based
+  check('trio member sees everyone', canSeeAllVenues('manager', { ...emptyRegistry(), multiVenueAdmins: ['me', 'manager', 'parallel-manager'] }, false) === true);
+  check('name match case-insensitive', canSeeAllVenues('  Manager ', { ...emptyRegistry(), multiVenueAdmins: ['manager'] }, false) === true);
+  check('ordinary user does not see everyone', canSeeAllVenues('someone', { ...emptyRegistry(), multiVenueAdmins: ['me', 'manager'] }, false) === false);
+  check('local flag enables see-all', canSeeAllVenues('someone', emptyRegistry(), true) === true);
+  // merge own + shared; own wins; shared-only included only when canSeeAll
+  {
+    const local = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+    const shared = [{ id: 'a', name: 'A-shared' }, { id: 'c', name: 'C' }];
+    const seen = mergeVenues(local, shared, true);
+    check('see-all merges shared-only venues', seen.length === 3 && seen.some(v => v.id === 'c' && !v.own));
+    check('own venue wins over shared on id', seen.find(v => v.id === 'a')?.own === true);
+    check('shared-only excluded when not see-all', mergeVenues(local, shared, false).length === 2);
+    check('shared-only not adopted into own keyed state', mergeVenues(local, shared, true).find(v => v.id === 'c')?.own === false);
+  }
+  // upsert / remove on registry
+  {
+    const r0 = emptyRegistry();
+    const r1 = upsertVenue(r0, { id: 'x', name: 'X', yaml: 'x.yaml' });
+    const r2 = upsertVenue(r1, { id: 'x', name: 'X2' });
+    check('upsert inserts + replaces', r1.venues.length === 1 && r2.venues.length === 1 && r2.venues[0].name === 'X2');
+    check('remove from registry', removeVenueFromRegistry(r2, 'x').venues.length === 0);
+  }
+
+  // Phase 3: hardening + coverage.
+  // id-less previous can't slip into fuzzy matching / disappeared.
+  {
+    const cur = booking({ id: 'new1', title: 'Charity Gala', date: '2026-11-19', startTime: '18:00', endTime: '22:00', roomIds: ['Room 1'], roomId: 'Room 1' });
+    const idless = { ...booking({ id: '', title: 'Charity Gala', date: '2026-11-19', startTime: '18:00', endTime: '22:00', roomIds: ['Room 1'], roomId: 'Room 1' }) };
+    const cmp = compareImports([idless], [cur], 'Test');
+    check('id-less previous not disappeared', cmp.summary.disappeared === 0);
+  }
+  // applyReview data-loss guards (reviewed import).
+  {
+    const prev = booking({ id: 'p1', title: 'Old', startTime: '18:00', endTime: '22:00' });
+    const next = booking({ id: 'n1', title: 'New', startTime: '19:00', endTime: '23:00' });
+    const match = { previous: prev, score: 90, classification: 'strong' };
+    // rejecting a matched new booking keeps previous
+    const rejected = applyReview([{ type: 'new', booking: next, changedFields: [], match }], { [changeKey({ type: 'new', booking: next, changedFields: [], match })]: false });
+    check('rejecting matched new keeps previous', rejected.length === 1 && rejected[0].id === 'p1');
+    // accepting matched new merges + keeps previous id + carries over
+    const accepted = applyReview([{ type: 'new', booking: next, changedFields: [], match }], {});
+    check('accepting matched new merges keeps id + carry', accepted.length === 1 && accepted[0].id === 'p1' && accepted[0].title === 'New' && accepted[0].startTime === '19:00');
+    // disappeared only removed when applied; unticked keeps
+    const dis = { type: 'disappeared', booking: prev, previous: prev, changedFields: [] };
+    check('disappeared removed when applied', applyReview([dis], {}).length === 0);
+    check('disappeared kept when unticked', applyReview([dis], { [changeKey(dis)]: false }).length === 1);
+    // changed unticked keeps previous
+    const chg = { type: 'changed', booking: next, previous: prev, changedFields: ['title'] };
+    check('changed unticked keeps previous', applyReview([chg], { [changeKey(chg)]: false })[0].id === 'p1');
+  }
+  // shared board file: editor lock + jobs round-trip, malformed jobs dropped.
+  {
+    const board = createSharedFile([], 3, [], { name: 'Me', id: 's', at: 123 }, [{ orderId: 'J1', description: 'Area|Event', area: 'Area', event: 'Event', salesPerson: '', company: '', startDate: '2026-01-01', endDate: '2026-01-02' }, { orderId: '', description: 'x', area: '', event: '', salesPerson: '', company: '', startDate: '', endDate: '' }], '2026-01-01T00:00:00Z');
+    const back = parseSharedFile(JSON.stringify(board));
+    check('editor lock round-trips', back.editorLock && back.editorLock.name === 'Me' && back.editorLock.id === 's');
+    check('jobs round-trip + malformed dropped', (back.jobs || []).length === 1 && back.jobsImportedAt === '2026-01-01T00:00:00Z');
+    check('empty jobs list omitted', !('jobs' in createSharedFile([], 1, [], null, [], null)));
+    check('revision preserved', back.revision === 3);
+  }
 
   console.log(failures === 0 ? 'all checks passed' : `${failures} check(s) failed`);
   process.exitCode = failures === 0 ? 0 : 1;
