@@ -58,7 +58,7 @@ try {
   const { detectHeaderRow, headerCandidates, suggestFieldMapping, detectRoomSeparator, splitRoomValue, roomParts, dataRecords, columnValues, countInRange, buildVenueDoc, buildVenueYaml, previewRow } = await import(pathToFileURL(join(dir, 'wizard.js')).href);
   const { sheetRecords, parseMultiDayDays, parseBookingWorkbook } = await import(pathToFileURL(join(dir, 'bookingImport.js')).href);
   const { venueKey, linkedKey, venueYamlKey, boardCacheKey, markupKey, revisionKey, previousImportKey, roleKey, editorSessionKey, VENUE_KEY_BASES } = await import(pathToFileURL(join(dir, 'venueStore.js')).href);
-  const { parseRegistry, canSeeAllVenues, mergeVenues, upsertVenue, removeVenueFromRegistry, emptyRegistry, REGISTRY_FORMAT, REGISTRY_VERSION } = await import(pathToFileURL(join(dir, 'venueRegistry.js')).href);
+  const { parseRegistry, canSeeAllVenues, mergeVenues, upsertVenue, removeVenueFromRegistry, emptyRegistry, serializeRegistry, REGISTRY_FORMAT, REGISTRY_VERSION, REGISTRY_FILENAME } = await import(pathToFileURL(join(dir, 'venueRegistry.js')).href);
   const { findTimetargetColumns, resolveTimetargetRoom, resolveTimetargetRooms, normalizeTimetargetArea, shortFunctionName, eventMatchesEvent, timetargetNoteKey, timetargetNoteText, parseTimetargetWorkbook, applyTimetargetRows } = await import(pathToFileURL(join(dir, 'timetargetImport.js')).href);
   const { findJobsColumns, jobArea, jobEvent, jobNameScore, salesPersonMatches, jobSalesperson, findJobCandidates, parseJobsWorkbook } = await import(pathToFileURL(join(dir, 'jobsImport.js')).href);
   const { overnightWindow, headerRangeLabel, headerTableDays, parseHhmm, roomDisplayName, roomGroupName, collectOvernightItems, buildWeekendNotesDocx } = await import(pathToFileURL(join(dir, 'weekendNotes.js')).href);
@@ -1587,6 +1587,9 @@ try {
     check('wrong registry format rejected', threw);
   }
   check('emptyRegistry shape', emptyRegistry().format === REGISTRY_FORMAT && emptyRegistry().version === REGISTRY_VERSION && emptyRegistry().venues.length === 0);
+  // Creatable shared registry: a fresh valid `whiteboard-venues.json`.
+  check('REGISTRY_FILENAME', REGISTRY_FILENAME === 'whiteboard-venues.json');
+  check('empty registry serializes + re-parses', (() => { const r = parseRegistry(serializeRegistry(emptyRegistry())); return r.format === REGISTRY_FORMAT && r.version === REGISTRY_VERSION && r.venues.length === 0; })());
   // canSeeAllVenues: certain users only; trust-based
   check('trio member sees everyone', canSeeAllVenues('manager', { ...emptyRegistry(), multiVenueAdmins: ['me', 'manager', 'parallel-manager'] }, false) === true);
   check('name match case-insensitive', canSeeAllVenues('  Manager ', { ...emptyRegistry(), multiVenueAdmins: ['manager'] }, false) === true);

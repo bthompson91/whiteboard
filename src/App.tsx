@@ -47,7 +47,7 @@ import { boardSettings, readConfiguration } from './lib/configuration';
 import {
   VenueRegistry, SharedVenueEntry, emptyRegistry, canSeeAllVenues, mergeVenues,
   readRegistryFile, writeRegistryFile, upsertVenue, removeVenueFromRegistry,
-  REGISTRY_FORMAT, REGISTRY_VERSION, REGISTRY_HANDLE_KEY, CAN_SEE_ALL_VENUES_KEY
+  REGISTRY_FORMAT, REGISTRY_VERSION, REGISTRY_FILENAME, REGISTRY_HANDLE_KEY, CAN_SEE_ALL_VENUES_KEY
 } from './lib/venueRegistry';
 import {
   VenueRecord, VenueId, newVenueId, loadVenues, saveVenues, loadActiveVenueId, saveActiveVenueId,
@@ -502,7 +502,7 @@ export default function App() {
     localStorage.removeItem(markupKey(id));
     const nextVenues = [...venues, record]; setVenues(nextVenues); saveVenues(nextVenues);
     // Phase 2: register in the shared registry (no machine paths) so everyone can discover it
-    void addVenueToShared(record, { ...(record.name ? { folder: record.name } : {}) });
+    await addVenueToShared(record, { ...(record.name ? { folder: record.name } : {}) });
     // drop any linked handles inherited from another venue; new venue links its own below
     boardHandleRef.current = null; yamlHandleRef.current = null; bookingsHandleRef.current = null;
     setLinkedFiles({ board: null, yaml: null, bookings: null });
@@ -782,12 +782,15 @@ export default function App() {
       const parsed = parseVenueConfig(text);
       const existing = venues.find(v => v.yaml.trim() === text.trim());
       let id: VenueId;
+      let sharedRecord: VenueRecord;
       if (existing) {
         id = existing.id;
+        sharedRecord = existing;
         await switchVenue(id);
       } else {
         id = newVenueId();
         const record: VenueRecord = { id, name: parsed.name, createdAt: new Date().toISOString(), yaml: text };
+        sharedRecord = record;
         switchingRef.current = true;
         if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
         clearVenueStorage(id);
@@ -797,8 +800,6 @@ export default function App() {
         localStorage.removeItem(boardCacheKey(id));
         localStorage.removeItem(markupKey(id));
         const nextVenues = [...venues, record]; setVenues(nextVenues); saveVenues(nextVenues);
-        // Phase 2: register in shared registry (portable names only)
-        void addVenueToShared(record);
         // do not inherit another venue's board/bookings handle
         boardHandleRef.current = null; bookingsHandleRef.current = null;
         setLinkedFiles({ board: null, yaml: null, bookings: null });
@@ -812,10 +813,14 @@ export default function App() {
         setActiveVenueId(id); saveActiveVenueId(id);
         window.setTimeout(() => { switchingRef.current = false; }, 0);
       }
-      // link the picked file as this venue's yaml handle
+      // link the picked file as this venue's yaml handle FIRST
       yamlHandleRef.current = handle;
       setLinkedFiles(current => ({ ...current, yaml: handle.name }));
       await saveLinkedHandle(linkedKey(LINKED_YAML, id), handle);
+      // then write this venue to the shared registry (creates one if
+      // none is linked); portable name only, no machine-specific path;
+      // applies whether the venue is new or already known.
+      await addVenueToShared(sharedRecord, { yaml: handle.name });
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
@@ -887,18 +892,46 @@ export default function App() {
     setLocalCanSeeAll(on);
     try { localStorage.setItem(CAN_SEE_ALL_VENUES_KEY, on ? '1' : '0'); } catch { /* ignore */ }
   };
-  // Link the shared manifest (one main setup file) and merge everyone's venues.
+  // Link an EXISTING shared manifest (one main setup file). Tolerate an
+  // empty file or wrong format -> start from empty + write back a
+  // valid registry; missing `format`/`version` doesn't crash.
   const linkRegistry = async () => {
     if (!hasFileSystemAccess()) { setError('Linking files needs Chrome or Edge on a desktop.'); return; }
     try {
       const handle = await pickLinkedFile({ types: [{ description: 'Venue registry', accept: { 'application/json': ['.json'] } }] });
       if (!handle) return;
-      const reg = await readRegistryFile(handle);
+      let reg: VenueRegistry;
+      try { reg = await readRegistryFile(handle); }
+      catch { reg = emptyRegistry(); /* empty/unreadable/wrong-format -> fresh registry */ }
+      registryHandleRef.current = handle;
+      await saveLinkedHandle(REGISTRY_HANDLE_KEY, handle);
+      setSharedRegistry(reg);
+      // ensure on-disk file is a valid registry (was empty / wrong format)
+      try { await writeRegistryFile(handle, reg); } catch { /* read-only; keep in-memory */ }
+      setError(null);
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+  };
+  // CREATE a shared registry when none exists yet. Save-picker location;
+  // writes a valid `emptyRegistry()` `whiteboard-venues.json`, links it
+  // (`registry` key). Local-only + cancellable; needs write permission.
+  const createRegistry = async (): Promise<VenueRegistry | null> => {
+    if (!hasFileSystemAccess()) { setError('Linking files needs Chrome or Edge on a desktop.'); return null; }
+    try {
+      const handle = await pickLinkedFileToSave(REGISTRY_FILENAME, 'Venue registry', { 'application/json': ['.json'] });
+      if (!handle) return null;
+      const reg = emptyRegistry();
+      await writeRegistryFile(handle, reg);
       registryHandleRef.current = handle;
       await saveLinkedHandle(REGISTRY_HANDLE_KEY, handle);
       setSharedRegistry(reg);
       setError(null);
-    } catch (e) { setError(e instanceof Error ? e.message : String(e)); }
+      return reg;
+    } catch (e) { setError(e instanceof Error ? e.message : String(e)); return null; }
+  };
+  // Ensure a shared registry is linked before writing venues to it.
+  const ensureSharedRegistry = async (): Promise<VenueRegistry | null> => {
+    if (registryHandleRef.current) return sharedRegistry;
+    return await createRegistry();
   };
   // Persist the shared manifest (only if linked + browser allows write).
   const persistRegistry = async (reg: VenueRegistry) => {
@@ -917,7 +950,9 @@ export default function App() {
       ...(extra?.board ? { board: extra.board } : {}),
       ...(extra?.bookings ? { bookings: extra.bookings } : {})
     };
-    await persistRegistry(upsertVenue(sharedRegistry, entry));
+    // ensure a shared registry exists + is linked, then write the venue.
+    const reg = (await ensureSharedRegistry()) ?? sharedRegistry;
+    await persistRegistry(upsertVenue(reg, entry));
   };
   const removeFromShared = async (id: string) => {
     if (!sharedRegistry.venues.some(v => v.id === id)) return;
@@ -1328,6 +1363,7 @@ export default function App() {
             <p>One shared setup file lists everyone's venues; each venue's bookings + YAML + board stay in its own synced folder. No machine-specific paths; links are per machine.</p>
             <p>
               <button onClick={() => { void linkRegistry(); }} disabled={!hasFileSystemAccess()} title={hasFileSystemAccess() ? undefined : 'Needs Chrome or Edge on a desktop'}>Link shared registry…</button>
+              {' '}<button onClick={() => { void createRegistry(); }} disabled={!hasFileSystemAccess()} title="Create a new shared whiteboard-venues.json (and link it) when none exists yet">Create shared registry…</button>
               {' '}<span>{sharedRegistry.venues.length} shared venue{sharedRegistry.venues.length === 1 ? '' : 's'}</span>
             </p>
             <p>
