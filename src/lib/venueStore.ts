@@ -146,6 +146,18 @@ export type { BookingSnapshot };
 // other users. IndexedDB `whiteboard-linked-files` is dropped by the
 // caller. Non-app keys on this origin are left alone.
 export const APP_KEY_PREFIX = 'whiteboard-';
+// Legacy key from an old version; app never reads it. `sharedFile`
+// drops `history` on load. Pruned to reclaim quota (can be ~2MB).
+export const LEGACY_IMPORT_HISTORY_KEY = 'whiteboard-import-history';
+// Safe localStorage write: never throw (QuotaExceededError /
+// SecurityError / unavailable). Returns whether it was stored.
+export function safeSetItem(key: string, value: string): boolean {
+  try { localStorage.setItem(key, value); return true; } catch { return false; }
+}
+// Remove a stale key, ignoring failures.
+export function safeRemoveItem(key: string): void {
+  try { localStorage.removeItem(key); } catch { /* ignore */ }
+}
 export function clearAllAppStorage(): void {
   try {
     const keys: string[] = [];

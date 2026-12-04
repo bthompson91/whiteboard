@@ -53,6 +53,7 @@ import {
   VenueRecord, VenueId, newVenueId, loadVenues, saveVenues, loadActiveVenueId, saveActiveVenueId,
   markupKey, boardCacheKey, revisionKey, previousImportKey, roleKey, editorSessionKey, venueYamlKey,
   clearVenueStorage, clearAllAppStorage, migrateLegacyVenue,
+  safeSetItem, safeRemoveItem, LEGACY_IMPORT_HISTORY_KEY,
   linkedKey, LINKED_BOARD, LINKED_YAML, LINKED_BOOKINGS, LEGACY_LINKED_KEYS,
   WELCOME_DISMISSED_KEY, DISPLAY_NAME_KEY
 } from './lib/venueStore';
@@ -67,6 +68,8 @@ const LINKED_DB_NAME = 'whiteboard-linked-files';
 // venue, nothing carried across), then read the registry + active id.
 function startup(): { venues: VenueRecord[]; activeId: VenueId | ''; error: string | null } {
   try {
+    // Prune stale `whiteboard-import-history` (app never reads it; frees quota).
+    safeRemoveItem(LEGACY_IMPORT_HISTORY_KEY);
     migrateLegacyVenue(text => { try { return parseVenueConfig(text).name; } catch { return 'Venue'; } });
     const venues = loadVenues();
     const activeId = loadActiveVenueId(venues);
@@ -110,6 +113,13 @@ export default function App() {
   // effects no-op so nothing from one venue is written into another.
   const switchingRef = useRef(false);
   const autoSaveTimerRef = useRef<number | null>(null);
+  // Cancellation token: only the latest venue switch applies state.
+  const switchTokenRef = useRef(0);
+  // Skip the `[activeVenueId]` restore effect once when `switchVenue`
+  // already restored incoming itself (avoid restoring twice).
+  const skipRestoreRef = useRef<VenueId | '' | null>(null);
+  // UI-facing "switching…" state (separate from internal switchingRef shield).
+  const [switching, setSwitching] = useState(false);
   // Defensive: a stored venue YAML that no longer validates must not
   // crash the render; show no venue instead (error surfaces separately).
   const venue = useMemo(() => {
@@ -256,41 +266,43 @@ export default function App() {
   // venue switch the linked-files hook below re-runs for the incoming id.
   const restoreLinkedForVenue = async (id: VenueId, cancelledRef: { current: boolean }) => {
     if (!hasFileSystemAccess() || !id) return;
+    // `switchVenue` already restores incoming once; don't restore twice.
+    if (switchingRef.current) return;
+    if (skipRestoreRef.current === id) { skipRestoreRef.current = null; return; }
     const entries: { kind: string; storeKey: string; ref: React.MutableRefObject<LinkedFileHandle | null>; mode: 'read' | 'readwrite'; field: 'board' | 'yaml' | 'bookings' }[] = [
       { kind: LINKED_BOARD, storeKey: linkedKey(LINKED_BOARD, id), ref: boardHandleRef, mode: 'readwrite', field: 'board' },
       { kind: LINKED_YAML, storeKey: linkedKey(LINKED_YAML, id), ref: yamlHandleRef, mode: 'readwrite', field: 'yaml' },
       { kind: LINKED_BOOKINGS, storeKey: linkedKey(LINKED_BOOKINGS, id), ref: bookingsHandleRef, mode: 'read', field: 'bookings' }
     ];
-    for (const { storeKey, ref, mode, field } of entries) {
+    // restore the three handles in PARALLEL, not in series
+    await Promise.all(entries.map(async ({ storeKey, ref, mode, field }) => {
       try {
         const handle = await loadLinkedHandle(storeKey);
-        if (!handle || cancelledRef.current) continue;
+        if (!handle || cancelledRef.current) return;
         const stored = handle as StoredFileHandle;
         const permission = typeof stored.queryPermission === 'function'
           ? await stored.queryPermission({ mode })
           : 'granted';
-        if (permission !== 'granted') continue;
+        if (permission !== 'granted') return;
         ref.current = handle;
         setLinkedFiles(current => ({ ...current, [field]: handle.name }));
       } catch { /* A stored handle that cannot be read stays unlinked. */ }
-    }
+    }));
     // Re-read THIS venue's shared board so its own jobs list, lock and
     // board are restored; nothing is written back until we've read, so
     // a per-venue jobs list can't be persisted as empty by a reload.
     if (boardHandleRef.current && !cancelledRef.current) {
-      switchingRef.current = true;
       try {
         const shared = await readSharedFileFromHandle(boardHandleRef.current);
         if (!cancelledRef.current) {
           setBookings(shared.bookings);
           setMarkup(shared.markup || []);
-          setRevision(shared.revision);
+          setRevision(c => Math.max(c, shared.revision));
           setJobs(shared.jobs || []);
           setJobsImportedAt(shared.jobsImportedAt || null);
           setEditorLock(shared.editorLock ?? null);
         }
       } catch { /* board unreadable; keep keyed cache */ }
-      window.setTimeout(() => { switchingRef.current = false; }, 0);
     }
   };
   // One-time migration of legacy global linked handles to per-venue keys.
@@ -331,8 +343,12 @@ export default function App() {
   }, [displayName]);
   useEffect(() => {
     if (switchingRef.current || !activeVenueId) return;
-    try { localStorage.setItem(boardCacheKey(activeVenueId), JSON.stringify(bookings)); }
-    catch { setError('The local board cache could not be saved in this browser.'); }
+    // safeSetItem never throws; surface real cause, don't break app.
+    let json: string;
+    try { json = JSON.stringify(bookings); } catch { setError('The local board cache could not be saved in this browser.'); return; }
+    const ok = safeSetItem(boardCacheKey(activeVenueId), json);
+    if (ok) setError(current => current === 'The local board cache could not be saved in this browser.' ? null : current);
+    else setError('The local board cache could not be saved in this browser. (Local storage is full or unavailable; the shared board file is the real backup.)');
   }, [bookings, activeVenueId]);
   useEffect(() => {
     // The previous import is what a re-import carries colour, salesperson
@@ -416,71 +432,82 @@ export default function App() {
     if (id === activeVenueId) return;
     const target = targetVenue ?? venues.find(v => v.id === id);
     if (!target) return;
+    // cancellation token: only the latest switch applies
+    const token = ++switchTokenRef.current;
     switchingRef.current = true;
+    setSwitching(true);
     // cancel a pending auto-save for the outgoing venue
     if (autoSaveTimerRef.current) { window.clearTimeout(autoSaveTimerRef.current); autoSaveTimerRef.current = null; }
-    // release this venue's editor lock on disk before leaving (per venue)
-    if (role === 'editor' && boardHandleRef.current) {
-      try { await writeSharedFileToHandle(boardHandleRef.current, createSharedFile(bookings, revision, markup, null, jobs, jobsImportedAt)); } catch { /* ignore */ }
-    }
-    // swap linked handles to the incoming venue's own files
-    boardHandleRef.current = null;
-    yamlHandleRef.current = null;
-    bookingsHandleRef.current = null;
-    setLinkedFiles({ board: null, yaml: null, bookings: null });
-    // load incoming keyed state
-    const nextRole = storedRole(id);
-    let nextBookings = storedBoard(id);
-    let nextMarkup = storedMarkup(id);
-    let nextRevision = Number(localStorage.getItem(revisionKey(id))) || 1;
-    let nextJobs: JobEntry[] = [];
-    let nextJobsImportedAt: string | null = null;
-    let nextLock: EditorLock | null = null;
-    // restore incoming per-venue linked handles + board contents
-    if (hasFileSystemAccess()) {
-      try { const h = await loadLinkedHandle(linkedKey(LINKED_YAML, id)); if (h) { yamlHandleRef.current = h; setLinkedFiles(c => ({ ...c, yaml: h.name })); } } catch { /* unlinked */ }
-      try { const h = await loadLinkedHandle(linkedKey(LINKED_BOOKINGS, id)); if (h) { bookingsHandleRef.current = h; setLinkedFiles(c => ({ ...c, bookings: h.name })); } } catch { /* unlinked */ }
-      try {
-        const h = await loadLinkedHandle(linkedKey(LINKED_BOARD, id));
-        if (h) {
-          boardHandleRef.current = h; setLinkedFiles(c => ({ ...c, board: h.name }));
+    // suppress the `[activeVenueId]` restore effect for this id; we restore ourselves
+    skipRestoreRef.current = id;
+    try {
+      // capture OUTGOING now (so nothing mutates it after we proceed)
+      const outgoing = { boardHandle: boardHandleRef.current, role, bookings, revision, markup, jobs, jobsImportedAt };
+      // PARALLEL: release outgoing lock AND restore incoming together
+      const restorePromise = (async () => {
+        // swap linked handles to the incoming venue's own files
+        boardHandleRef.current = null; yamlHandleRef.current = null; bookingsHandleRef.current = null;
+        setLinkedFiles({ board: null, yaml: null, bookings: null });
+        // load incoming keyed state
+        const nextRole = storedRole(id);
+        let nextBookings = storedBoard(id);
+        let nextMarkup = storedMarkup(id);
+        let nextRevision = Number(localStorage.getItem(revisionKey(id))) || 1;
+        let nextJobs: JobEntry[] = [];
+        let nextJobsImportedAt: string | null = null;
+        let nextLock: EditorLock | null = null;
+        // restore incoming per-venue linked handles in PARALLEL; don't serialize with outgoing release
+        const linked: { yaml?: LinkedFileHandle; bookings?: LinkedFileHandle; board?: LinkedFileHandle } = {};
+        if (hasFileSystemAccess()) {
+          await Promise.allSettled([
+            (async () => { try { const h = await loadLinkedHandle(linkedKey(LINKED_YAML, id)); if (h) linked.yaml = h; } catch { /* unlinked */ } })(),
+            (async () => { try { const h = await loadLinkedHandle(linkedKey(LINKED_BOOKINGS, id)); if (h) linked.bookings = h; } catch { /* unlinked */ } })(),
+            (async () => { try { const h = await loadLinkedHandle(linkedKey(LINKED_BOARD, id)); if (h) linked.board = h; } catch { /* unlinked */ } })()
+          ]);
+        }
+        if (token !== switchTokenRef.current) return null; // a newer switch superseded us
+        if (linked.yaml) { yamlHandleRef.current = linked.yaml; setLinkedFiles(c => ({ ...c, yaml: linked.yaml!.name })); }
+        if (linked.bookings) { bookingsHandleRef.current = linked.bookings; setLinkedFiles(c => ({ ...c, bookings: linked.bookings!.name })); }
+        if (linked.board) {
+          boardHandleRef.current = linked.board; setLinkedFiles(c => ({ ...c, board: linked.board!.name }));
           try {
-            const shared = await readSharedFileFromHandle(h);
-            nextBookings = shared.bookings;
-            nextMarkup = shared.markup || [];
-            nextRevision = shared.revision;
-            nextJobs = shared.jobs || [];
-            nextJobsImportedAt = shared.jobsImportedAt || null;
-            nextLock = shared.editorLock ?? null;
+            const shared = await readSharedFileFromHandle(linked.board);
+            if (token !== switchTokenRef.current) return null;
+            nextBookings = shared.bookings; nextMarkup = shared.markup || []; nextRevision = shared.revision;
+            nextJobs = shared.jobs || []; nextJobsImportedAt = shared.jobsImportedAt || null; nextLock = shared.editorLock ?? null;
           } catch { /* board unreadable; keep keyed cache */ }
         }
-      } catch { /* unlinked */ }
+        // per-venue editor session id
+        let session = localStorage.getItem(editorSessionKey(id));
+        if (!session) { session = newId(); localStorage.setItem(editorSessionKey(id), session); }
+        return { nextRole, nextBookings, nextMarkup, nextRevision, nextJobs, nextJobsImportedAt, nextLock, session };
+      })();
+      const releasePromise = (async () => {
+        if (outgoing.role === 'editor' && outgoing.boardHandle) {
+          try { await writeSharedFileToHandle(outgoing.boardHandle, createSharedFile(outgoing.bookings, outgoing.revision, outgoing.markup, null, outgoing.jobs, outgoing.jobsImportedAt)); } catch { /* ignore */ }
+        }
+      })();
+      const [restored] = await Promise.all([restorePromise, releasePromise]);
+      if (token !== switchTokenRef.current) return; // superseded; apply nothing
+      if (!restored) return;
+      // clear transient UI; never clear any venue's persisted data
+      setSelectedBookingId(null); setPendingReview(null); setLinkHistory([]); setLastImport(null);
+      setLockConflict(null); setPendingRole(null);
+      setPaintMode(false); setPaintSalespersonId(''); setPaintApplyAll(false); setFilterSalespersonId('');
+      setMarkupMode('none'); setEditingEnabled(false);
+      setEditorSessionId(restored.session);
+      setRole(restored.nextRole); setBookings(restored.nextBookings); setMarkup(restored.nextMarkup);
+      setRevision(restored.nextRevision); setJobs(restored.nextJobs); setJobsImportedAt(restored.nextJobsImportedAt);
+      setEditorLock(restored.nextLock); setActiveVenueId(id); saveActiveVenueId(id); setError(null);
+    } finally {
+      // only the latest switch re-enables persistence/auto-save
+      if (token === switchTokenRef.current) {
+        switchingRef.current = false;
+        setSwitching(false);
+        // let effects flush while still shielded, then re-enable
+        window.setTimeout(() => { switchingRef.current = false; }, 0);
+      }
     }
-    // per-venue editor session id
-    let session = localStorage.getItem(editorSessionKey(id));
-    if (!session) { session = newId(); localStorage.setItem(editorSessionKey(id), session); }
-    // clear transient UI; never clear any venue's persisted data
-    setSelectedBookingId(null);
-    setPendingReview(null);
-    setLinkHistory([]);
-    setLastImport(null);
-    setLockConflict(null);
-    setPendingRole(null);
-    setPaintMode(false); setPaintSalespersonId(''); setPaintApplyAll(false); setFilterSalespersonId('');
-    setMarkupMode('none'); setEditingEnabled(false);
-    setEditorSessionId(session);
-    setRole(nextRole);
-    setBookings(nextBookings);
-    setMarkup(nextMarkup);
-    setRevision(nextRevision);
-    setJobs(nextJobs);
-    setJobsImportedAt(nextJobsImportedAt);
-    setEditorLock(nextLock);
-    setActiveVenueId(id);
-    saveActiveVenueId(id);
-    setError(null);
-    // flush effects before re-enabling persistence/auto-save
-    window.setTimeout(() => { switchingRef.current = false; }, 0);
   };
   // Create a venue from the setup wizard. A NEW venueId; nothing from
   // the current venue carries over (bookings, markup, revision, jobs,
@@ -1280,6 +1307,7 @@ export default function App() {
         onAddVenue={() => setSetupWizardOpen(true)}
         onRemoveVenue={(id) => { void removeVenue(id); }}
         onFullReset={() => { void fullReset(); }}
+        switching={switching}
       />
       <main className="board-container">
         <BookingGrid

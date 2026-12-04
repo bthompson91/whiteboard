@@ -60,29 +60,35 @@ interface Props {
   onAddVenue: () => void;
   onRemoveVenue: (id: string) => void;
   onFullReset: () => void;
+  // A venue switch is in progress (async file restore); disable + signal.
+  switching?: boolean;
 }
 export default function Toolbar({
   venue, bookingCount, role, displayName, editingEnabled, markupMode, showHidden, paintMode, paintSalespersonId, paintApplyAll, salespeople, filterSalespersonId, error, revision,
   saving, linkedFiles, editorLockName,
   onToggleEditing, onToggleShowHidden, onTogglePaintMode, onPaintSalespersonChange, onPaintApplyAllChange, onFilterSalespersonChange, onSetMarkupMode, onOpenConfiguration,
   onRoleChange, onDisplayNameChange, onSaveAndRefresh, onToday, onOpenLinkFiles, onOpenPrint, onImportTimes, onImportJobs, jobsCount, onClearJobs, textNoteCount, arrowCount, onClearTextNotes, onClearArrows, onExportWeekendNotes, weekendNotesTitle,
-  venues, activeVenueId, onSwitchVenue, onAddVenue, onRemoveVenue, onFullReset
+  venues, activeVenueId, onSwitchVenue, onAddVenue, onRemoveVenue, onFullReset, switching
 }: Props) {
   return (
     <header className="toolbar">
       <strong>{venue?.name || 'Venue Booking Whiteboard'}</strong>
-      {/* Venue dropdown: switch between multiple venues (non-destructive) */}
+      {/* Venue dropdown: switch between multiple venues (non-destructive).
+          Disabled + busy while async switching restores files. */}
       <select
         value={activeVenueId}
         onChange={event => onSwitchVenue(event.target.value)}
         aria-label="Venue"
-        title="Switch venue"
+        aria-busy={!!switching}
+        disabled={!!switching}
+        title={switching ? 'Switching…' : 'Switch venue'}
       >
         {venues.length === 0 && <option value="">No venue</option>}
         {venues.map(v => <option key={v.id} value={v.id}>{v.name || 'Untitled venue'}</option>)}
       </select>
-      <button onClick={onAddVenue} title="Set up a new venue">+ Venue</button>
-      {activeVenueId && <button onClick={() => onRemoveVenue(activeVenueId)} title="Remove this venue (other venues and files on disk are untouched)">Remove venue</button>}
+      {switching && <span role="status" aria-live="polite">Switching…</span>}
+      <button onClick={onAddVenue} title="Set up a new venue" disabled={!!switching}>+ Venue</button>
+      {activeVenueId && <button onClick={() => onRemoveVenue(activeVenueId)} title="Remove this venue (other venues and files on disk are untouched)" disabled={!!switching}>Remove venue</button>}
       <select value={role} onChange={event => onRoleChange(event.target.value as BoardRole)} aria-label="User role">
         <option value="viewer">Viewer</option>
         <option value="editor">Editor</option>
