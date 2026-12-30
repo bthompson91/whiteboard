@@ -81,14 +81,17 @@ export function roomWidthUnits(w:any):Record<RoomType,number> {
     large:validUnit(legacy.large)?roundUnit(legacy.large/small):DEFAULT_ROOM_WIDTH_UNITS.large
   };
 }
-export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth:boolean,screenBreakAfter:number[]=[]):number[] {
+export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth:boolean,screenBreakAfter:number[]=[],leadingWidth=0):number[] {
   const safe=units.map(unit=>validUnit(unit)?unit:DEFAULT_ROOM_WIDTH_UNITS.other);
   if(!safe.length)return [];
-  // A screen break splits the rooms into sections. Each section gets
-  // an equal share of the room-column width: one break halves it, two
-  // breaks make thirds, and so on. Inside a section, Small/Medium/
-  // Large keep their unit ratios, but each section has its own unit
-  // size, so a section with fewer units renders its rooms wider.
+  // A screen break splits the board into sections. Each section gets
+  // an equal share of the whole board width: one break halves the
+  // window, two breaks make thirds, and so on. The fixed date column
+  // counts inside the first section, so a break lands on the physical
+  // boundary between monitors instead of one date-column past it.
+  // Inside a section, Small/Medium/Large keep their unit ratios, but
+  // each section has its own unit size, so a section with fewer units
+  // renders its rooms wider.
   const breaks=[...new Set(screenBreakAfter.filter(i=>Number.isInteger(i)&&i>=0&&i<safe.length-1))].sort((a,b)=>a-b);
   const sections:number[][]=[];
   let start=0;
@@ -96,10 +99,12 @@ export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth
     sections.push(safe.slice(start,end+1));
     start=end+1;
   }
-  const sectionShare=availableWidth>0?availableWidth/sections.length:0;
-  return sections.flatMap(section=>{
+  const boardWidth=availableWidth+Math.max(0,leadingWidth);
+  const sectionShare=boardWidth>0?boardWidth/sections.length:0;
+  return sections.flatMap((section,index)=>{
+    const roomShare=Math.max(0,sectionShare-(index===0?Math.max(0,leadingWidth):0));
     const total=section.reduce((sum,unit)=>sum+unit,0);
-    const fitted=sectionShare>0?sectionShare/total:ROOM_UNIT_WIDTH_PX;
+    const fitted=roomShare>0?roomShare/total:ROOM_UNIT_WIDTH_PX;
     // Fit to width scales the unit down as well as up, so every
     // section exactly fills its equal share. A screen break means
     // "fit either side", so sections fit even when the toolbar Fit

@@ -259,7 +259,7 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
   const units=displayVenue.rooms.map(r=>{const origIndex=venue.rooms.findIndex(o=>o.id===r.id);return roomWidthUnits?.[origIndex]||1.2;});
   const screenBreakAfter=strongBorders(displayVenue.rooms.map(r=>r.id),screenBreaks);
   const screenBreakIndices=screenBreakAfter.flatMap((on,i)=>on?[i]:[]);
-  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth,screenBreakIndices);
+  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth,screenBreakIndices,160);
   const blocks=blocksFor(bookings,displayVenue,salespeople,editingEnabled||showHidden,roomBorders,operableWalls,randomEventColours);
   const strongAfter=strongBorders(displayVenue.rooms.map(r=>r.id),roomBorders);
   const wallOperable=operableWallAfter(displayVenue.rooms.map(r=>r.id),operableWalls);

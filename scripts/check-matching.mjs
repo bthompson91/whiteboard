@@ -335,6 +335,12 @@ try {
   check('duplicate, last-room and invalid screen breaks are ignored', JSON.stringify(roomColumnWidths([1, 1], 400, true, [0, 0, 1, -1, 1.5])) === JSON.stringify([200, 200]));
   check('a screen break fits its sections even without the fit toggle', JSON.stringify(roomColumnWidths([1, 1], 100, false, [0])) === JSON.stringify([50, 50]));
   check('screen break sections are equal even without the fit toggle', JSON.stringify(roomColumnWidths([1, 2], 400, false, [0])) === JSON.stringify([200, 200]));
+  // The date column counts inside the first section, so one break
+  // lands exactly halfway across the whole window (the monitor
+  // boundary), not halfway across the room area.
+  check('one screen break lands halfway across the whole window', JSON.stringify(roomColumnWidths([1, 1], 840, false, [0], 160)) === JSON.stringify([340, 500]));
+  const windowThirds = roomColumnWidths([1, 1, 1], 840, false, [0, 1], 160);
+  check('two screen breaks land at window thirds including the date column', Math.abs(160 + windowThirds[0] - 1000 / 3) < 1e-9 && Math.abs(windowThirds[1] - 1000 / 3) < 1e-9 && Math.abs(windowThirds[2] - 1000 / 3) < 1e-9, JSON.stringify(windowThirds));
 
   // --- Markup rides in the shared board file, so it shows on every device ---
   // Markup used to live only in each browser's local storage, so a note

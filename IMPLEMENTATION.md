@@ -123,10 +123,11 @@ Sections, all editable on the Configuration page (see below):
     operable — see "Operable walls" under Board layout. Empty by default,
     so cross-room merging is off until configured.
   - `screen_breaks`: room names after which Fit to width starts a new
-    section. Sections get equal shares of the room-column area (one break
-    halves it, two breaks make thirds), and each section scales its own
-    unit while keeping Small/Medium/Large ratios inside the section. The
-    date column sits before the first section. A 6px divider marks each
+    section. Sections get equal shares of the whole board width (one
+    break halves the window, two breaks make thirds), and each section
+    scales its own unit while keeping Small/Medium/Large ratios inside
+    the section. The date column counts inside the first section, so a
+    break lands on the physical boundary between monitors. A 6px divider marks each
     break on the board; Configuration's "Screen break after" tick box
     inserts or removes one. A screen break fits its sections even when
     the toolbar Fit to width toggle is off.
