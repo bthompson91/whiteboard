@@ -71,11 +71,58 @@ export function jobArea(description: string): string {
   return (bar >= 0 ? s.slice(0, bar) : '').trim();
 }
 
+const normalizeOrderId = (value: unknown): string => {
+  const id = String(value ?? '').trim();
+  return /^\d+$/.test(id) ? (id.replace(/^0+/, '') || '0') : id;
+};
+
+// The sales-system export Brendan actually gets has no usable header
+// row. Its columns are fixed: B Order Id, E Description, G Company,
+// I Start, J End, K Sales Person, with dates like 27-02-2027 19:00.
+// Recognise that shape by its data and read it positionally, so the
+// file just works instead of needing headers added by hand.
+function positionalJobsRows(aoa: unknown[][]): unknown[][] | null {
+  const dateLike = (v: unknown) => v instanceof Date || typeof v === 'number' || /^\d{1,2}[-/]\d{1,2}[-/]\d{4}/.test(String(v ?? '').trim());
+  const matches = (row: unknown[]) => /^0*\d+$/.test(String(row[1] ?? '').trim())
+    && String(row[4] ?? '').trim().length > 0
+    && dateLike(row[8]) && dateLike(row[9]);
+  const firstData = aoa.findIndex(matches);
+  if (firstData < 0 || firstData > 1) return null;
+  const rows = aoa.slice(firstData).filter(row => row.some(v => String(v ?? '').trim()));
+  return rows.length && rows.filter(matches).length >= Math.ceil(rows.length / 2) ? rows : null;
+}
+
 export async function parseJobsWorkbook(file: File): Promise<JobsParsed> {
   const { workbook } = await readWorkbook(file);
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) throw new Error('Jobs file has no sheets.');
   const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true }) as unknown[][];
+  const positional = positionalJobsRows(aoa);
+  if (positional) {
+    const jobs: JobEntry[] = [];
+    const skipped: JobsSkipped[] = [];
+    positional.forEach((row, i) => {
+      const orderId = normalizeOrderId(row[1]);
+      const description = String(row[4] ?? '').trim();
+      try {
+        if (!orderId) throw new Error('no Order Id');
+        if (!description) throw new Error('no Description');
+        jobs.push({
+          orderId,
+          description,
+          area: jobArea(description),
+          event: jobEvent(description),
+          salesPerson: String(row[10] ?? '').trim(),
+          company: String(row[6] ?? '').trim(),
+          startDate: dateValue(row[8], false),
+          endDate: dateValue(row[9], false)
+        });
+      } catch (e) {
+        skipped.push({ row: i + 1, reason: e instanceof Error ? e.message : String(e) });
+      }
+    });
+    return { jobs, skipped };
+  }
   const headers = (aoa[0] || []).map(v => String(v ?? '').trim()).filter(Boolean);
   const columns = findJobsColumns(headers);
   const records = sheetRecords(workbook, 1);
@@ -84,7 +131,7 @@ export async function parseJobsWorkbook(file: File): Promise<JobsParsed> {
   records.forEach((record, i) => {
     const sheetRow = i + 2; // row 1 is the header
     const get = (col: string | null) => (col === null ? '' : String(record[col] ?? '').trim());
-    const orderId = get(columns.orderId);
+    const orderId = normalizeOrderId(get(columns.orderId));
     const description = get(columns.description);
     if (!orderId && !description && !get(columns.startDate) && !get(columns.endDate)) return; // blank row
     try {

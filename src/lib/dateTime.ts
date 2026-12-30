@@ -50,7 +50,7 @@ export function dateValue(v: unknown, date1904: boolean, format = 'DD/MM/YYYY'):
     assertRealDate(year, month, day, s);
     return s.slice(0,10);
   }
-  const m = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})$/.exec(s);
+  const m = /^(\d{1,2})[\/-](\d{1,2})[\/-](\d{4})(?:[ T]\d{1,2}:\d{2}(?::\d{2})?)?$/.exec(s);
   if (m) {
     // The venue YAML declares the date order; day-first is the default.
     // Reading a month-first file as day-first silently turned 11/19/2026

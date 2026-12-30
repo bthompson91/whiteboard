@@ -755,6 +755,24 @@ try {
     return acme?.area === 'Pall' && acme?.event === 'Zenith and Apex Retired Staff Christmas Lunch 2026' && acme?.salesPerson === 'Cora Carter' && acme?.startDate === '2026-11-24' && acme?.endDate === '2026-11-24';
   })(), JSON.stringify(jobsParsed.jobs.map(j => [j.orderId, j.area, j.event, j.startDate])));
   const jobsList = jobsParsed.jobs;
+  // Headerless sales-system export: fixed columns, padded Order Id,
+  // DD-MM-YYYY HH:mm dates. It must parse without hand-added headers.
+  const positionalWb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(positionalWb, XLSX.utils.aoa_to_sheet([
+    [false, '000000900001', 'Reservation', 'Open', 'HZN | Sample Wedding', 100, 'Sample Company', 'Sample Contact', '27-02-2027 19:00', '28-02-2027 00:00', 'Cora Carter'],
+    [false, '000000900002', 'Quote', 'Open', 'PAL | Sample Dinner', 200, 'Other Company', 'Other Contact', '01-03-2027 18:00', '01-03-2027 22:00', 'Dana Kim']
+  ]), 'Jobs');
+  const positionalParsed = await parseJobsWorkbook(new File([XLSX.write(positionalWb, { type: 'buffer', bookType: 'xlsx' })], 'jobs.xlsx'));
+  check('headerless positional jobs export parses with unpadded ids and datetime dates',
+    positionalParsed.jobs.length === 2
+    && positionalParsed.jobs[0].orderId === '900001'
+    && positionalParsed.jobs[0].area === 'HZN'
+    && positionalParsed.jobs[0].event === 'Sample Wedding'
+    && positionalParsed.jobs[0].company === 'Sample Company'
+    && positionalParsed.jobs[0].salesPerson === 'Cora Carter'
+    && positionalParsed.jobs[0].startDate === '2027-02-27'
+    && positionalParsed.jobs[0].endDate === '2027-02-28',
+    JSON.stringify(positionalParsed));
   check('a booking with one clear job gets exactly that job', (() => {
     const c = findJobCandidates(jobsList, booking({ title: 'Zenith and Apex Retired Staff Christmas Lunch 2026', date: '2026-11-24' }));
     return c.length === 1 && c[0].job.orderId === '900001' && c[0].score === 1 && c[0].dateOffset === 0;

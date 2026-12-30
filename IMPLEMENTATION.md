@@ -942,7 +942,11 @@ button sits next to 📋 Jobs in the top bar whenever a list is loaded,
 so a board that already picked up the wrong venue's list can be
 cleared without re-importing.
 
-- **Columns** (`src/lib/jobsImport.ts`): matched case-insensitively
+- **Columns** (`src/lib/jobsImport.ts`): the headerless sales-system
+  export is recognised by shape and read positionally (B Order Id,
+  E Description, G Company, I Start, J End, K Sales Person;
+  `DD-MM-YYYY HH:mm` dates; padded Order Ids are unpadded). Otherwise
+  headers are matched case-insensitively
   (Order Id also answers to Order/Order No/Id, Sales Person to
   Salesperson/Sales Rep/Sales, Start/End Date to Start/End). Dates are
   Excel serials or ISO. A file missing Order Id, Description, Start
