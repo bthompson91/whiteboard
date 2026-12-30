@@ -128,8 +128,8 @@ Sections, all editable on the Configuration page (see below):
     unit while keeping Small/Medium/Large ratios inside the section. The
     date column sits before the first section. A 6px divider marks each
     break on the board; Configuration's "Screen break after" tick box
-    inserts or removes one. With Fit to width off, each section keeps the
-    standard unit floor and spare width is shared by section.
+    inserts or removes one. A screen break fits its sections even when
+    the toolbar Fit to width toggle is off.
 
 `starterConfiguration` in `configuration.ts` is the blank-venue template used
 when no YAML is loaded.

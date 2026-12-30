@@ -101,10 +101,12 @@ export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth
     const total=section.reduce((sum,unit)=>sum+unit,0);
     const fitted=sectionShare>0?sectionShare/total:ROOM_UNIT_WIDTH_PX;
     // Fit to width scales the unit down as well as up, so every
-    // section exactly fills its equal share. Without it, one unit
-    // keeps its standard width and the board scrolls sideways if it
-    // needs to; spare width is still shared out by section.
-    const unitWidth=fitToWidth?fitted:Math.max(ROOM_UNIT_WIDTH_PX,fitted);
+    // section exactly fills its equal share. A screen break means
+    // "fit either side", so sections fit even when the toolbar Fit
+    // to width toggle is off. Without a break and without fit, one
+    // unit keeps its standard width and the board scrolls sideways
+    // if it needs to; spare width is still shared out proportionally.
+    const unitWidth=(fitToWidth||breaks.length>0)?fitted:Math.max(ROOM_UNIT_WIDTH_PX,fitted);
     return section.map(unit=>unit*unitWidth);
   });
 }

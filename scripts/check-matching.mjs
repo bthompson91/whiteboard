@@ -333,8 +333,8 @@ try {
   const ratioBreak = roomColumnWidths([1, 2, 1], 800, true, [1]);
   check('screen break sections keep unit ratios inside the section', Math.abs(ratioBreak[0] - 400 / 3) < 1e-9 && Math.abs(ratioBreak[1] - 800 / 3) < 1e-9 && ratioBreak[2] === 400, JSON.stringify(ratioBreak));
   check('duplicate, last-room and invalid screen breaks are ignored', JSON.stringify(roomColumnWidths([1, 1], 400, true, [0, 0, 1, -1, 1.5])) === JSON.stringify([200, 200]));
-  check('without fit screen break sections keep the standard unit floor', JSON.stringify(roomColumnWidths([1, 1], 100, false, [0])) === JSON.stringify([125, 125]));
-  check('without fit spare width is shared by screen break section', JSON.stringify(roomColumnWidths([1, 2], 400, false, [0])) === JSON.stringify([200, 250]));
+  check('a screen break fits its sections even without the fit toggle', JSON.stringify(roomColumnWidths([1, 1], 100, false, [0])) === JSON.stringify([50, 50]));
+  check('screen break sections are equal even without the fit toggle', JSON.stringify(roomColumnWidths([1, 2], 400, false, [0])) === JSON.stringify([200, 200]));
 
   // --- Markup rides in the shared board file, so it shows on every device ---
   // Markup used to live only in each browser's local storage, so a note
