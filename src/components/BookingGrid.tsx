@@ -90,7 +90,7 @@ function laneInsets(block: Block, strongAfter: boolean[], screenBreakAfter: bool
 }
 export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,screenBreaks=[],editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
   const root=useRef<HTMLDivElement>(null),header=useRef<HTMLDivElement>(null);
-  const [size,setSize]=useState({day:100,availableWidth:0});
+  const [size,setSize]=useState({day:100,availableWidth:0,scrollbarWidth:0});
   // Text is fitted from canvas measurements. If the board font arrives
   // after first render, measure again with the real font so a fallback
   // measurement cannot leave text too wide for its cell.
@@ -252,14 +252,18 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
   };
   useLayoutEffect(()=>{
     const parent=root.current?.parentElement;if(!parent||!venue)return;
-    const measure=()=>{const day=Math.max(1,(parent.clientHeight-(header.current?.offsetHeight||0))/7);const availableWidth=Math.max(0,parent.clientWidth-160);setSize(old=>old.day===day&&old.availableWidth===availableWidth?old:{day,availableWidth});};
+    const measure=()=>{const day=Math.max(1,(parent.clientHeight-(header.current?.offsetHeight||0))/7);const availableWidth=Math.max(0,parent.clientWidth-160);const scrollbarWidth=Math.max(0,parent.offsetWidth-parent.clientWidth);setSize(old=>old.day===day&&old.availableWidth===availableWidth&&old.scrollbarWidth===scrollbarWidth?old:{day,availableWidth,scrollbarWidth});};
     measure();const observer=new ResizeObserver(measure);observer.observe(parent);if(header.current)observer.observe(header.current);return()=>observer.disconnect();
   },[venue]);
   if(!venue||!displayVenue)return <div className="empty-state">Open Configuration to load a venue YAML file.</div>;
   const units=displayVenue.rooms.map(r=>{const origIndex=venue.rooms.findIndex(o=>o.id===r.id);return roomWidthUnits?.[origIndex]||1.2;});
   const screenBreakAfter=strongBorders(displayVenue.rooms.map(r=>r.id),screenBreaks);
   const screenBreakIndices=screenBreakAfter.flatMap((on,i)=>on?[i]:[]);
-  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth,screenBreakIndices,160);
+  // A screen break splits the whole window, including the strip the
+  // vertical scrollbar sits in; otherwise the break lands half a
+  // scrollbar short of the monitor boundary and the next room peeks
+  // onto the wrong screen.
+  const widths=roomColumnWidths(units,size.availableWidth+(screenBreakIndices.length?size.scrollbarWidth:0),fitToWidth,screenBreakIndices,160);
   const blocks=blocksFor(bookings,displayVenue,salespeople,editingEnabled||showHidden,roomBorders,operableWalls,randomEventColours);
   const strongAfter=strongBorders(displayVenue.rooms.map(r=>r.id),roomBorders);
   const wallOperable=operableWallAfter(displayVenue.rooms.map(r=>r.id),operableWalls);

@@ -127,7 +127,8 @@ Sections, all editable on the Configuration page (see below):
     break halves the window, two breaks make thirds), and each section
     scales its own unit while keeping Small/Medium/Large ratios inside
     the section. The date column counts inside the first section, so a
-    break lands on the physical boundary between monitors. A 6px divider marks each
+    break lands on the physical boundary between monitors. The vertical
+    scrollbar strip counts in the window width for the same reason. A 6px divider marks each
     break on the board; Configuration's "Screen break after" tick box
     inserts or removes one. A screen break fits its sections even when
     the toolbar Fit to width toggle is off.
