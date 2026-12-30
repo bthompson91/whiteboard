@@ -131,8 +131,8 @@ Sections, all editable on the Configuration page (see below):
     break lands on the physical boundary between monitors. The vertical
     scrollbar strip counts in the window width for the same reason. A 6px divider marks each
     break on the board; Configuration's "Screen break after" tick box
-    inserts or removes one. A screen break fits its sections even when
-    the toolbar Fit to width toggle is off. The booking editor popup
+    inserts or removes one. Screen breaks only apply while the toolbar
+    Fit to width toggle is on; off uses `unit_width_px` everywhere. The booking editor popup
     centres inside the segment containing the clicked booking, never
     across a screen break.
 

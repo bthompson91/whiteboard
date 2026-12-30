@@ -115,12 +115,12 @@ export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth
     const total=section.reduce((sum,unit)=>sum+unit,0);
     const fitted=roomShare>0?roomShare/total:standardUnitWidth;
     // Fit to width scales the unit down as well as up, so every
-    // section exactly fills its equal share. A screen break means
-    // "fit either side", so sections fit even when the toolbar Fit
-    // to width toggle is off. Without a break and without fit, one
+    // section exactly fills its equal share. The toolbar Fit to
+    // width toggle is the master control: screen breaks only split
+    // the fitting into sections while it is on. With it off, one
     // unit is exactly its configured pixel size and the board scrolls
     // sideways if it needs to.
-    const unitWidth=(fitToWidth||breaks.length>0)?fitted:standardUnitWidth;
+    const unitWidth=fitToWidth?fitted:standardUnitWidth;
     return section.map(unit=>unit*unitWidth);
   });
 }

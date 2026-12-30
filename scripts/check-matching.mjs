@@ -333,18 +333,18 @@ try {
   const ratioBreak = roomColumnWidths([1, 2, 1], 800, true, [1]);
   check('screen break sections keep unit ratios inside the section', Math.abs(ratioBreak[0] - 400 / 3) < 1e-9 && Math.abs(ratioBreak[1] - 800 / 3) < 1e-9 && ratioBreak[2] === 400, JSON.stringify(ratioBreak));
   check('duplicate, last-room and invalid screen breaks are ignored', JSON.stringify(roomColumnWidths([1, 1], 400, true, [0, 0, 1, -1, 1.5])) === JSON.stringify([200, 200]));
-  check('a screen break fits its sections even without the fit toggle', JSON.stringify(roomColumnWidths([1, 1], 100, false, [0])) === JSON.stringify([50, 50]));
-  check('screen break sections are equal even without the fit toggle', JSON.stringify(roomColumnWidths([1, 2], 400, false, [0])) === JSON.stringify([200, 200]));
+  check('fit toggle off overrides screen breaks', JSON.stringify(roomColumnWidths([1, 1], 100, false, [0])) === JSON.stringify([125, 125]));
+  check('fit toggle on makes screen break sections equal', JSON.stringify(roomColumnWidths([1, 2], 400, true, [0])) === JSON.stringify([200, 200]));
   // The date column counts inside the first section, so one break
   // lands exactly halfway across the whole window (the monitor
   // boundary), not halfway across the room area.
-  check('one screen break lands halfway across the whole window', JSON.stringify(roomColumnWidths([1, 1], 840, false, [0], 160)) === JSON.stringify([340, 500]));
-  const windowThirds = roomColumnWidths([1, 1, 1], 840, false, [0, 1], 160);
+  check('one screen break lands halfway across the whole window', JSON.stringify(roomColumnWidths([1, 1], 840, true, [0], 160)) === JSON.stringify([340, 500]));
+  const windowThirds = roomColumnWidths([1, 1, 1], 840, true, [0, 1], 160);
   check('two screen breaks land at window thirds including the date column', Math.abs(160 + windowThirds[0] - 1000 / 3) < 1e-9 && Math.abs(windowThirds[1] - 1000 / 3) < 1e-9 && Math.abs(windowThirds[2] - 1000 / 3) < 1e-9, JSON.stringify(windowThirds));
   // The scrollbar strip counts inside the last section: the break
   // still lands halfway across the 1000px window, but the rooms only
   // fill the 814px visible room area, so no sideways scrollbar.
-  check('screen break counts the scrollbar in the last section, no sideways overflow', JSON.stringify(roomColumnWidths([1, 1], 814, false, [0], 160, 26)) === JSON.stringify([340, 474]));
+  check('screen break counts the scrollbar in the last section, no sideways overflow', JSON.stringify(roomColumnWidths([1, 1], 814, true, [0], 160, 26)) === JSON.stringify([340, 474]));
   check('fit off uses the configured unit pixel size exactly', JSON.stringify(roomColumnWidths([1, 1.2, 1.6], 5000, false, [], 160, 0, 100)) === JSON.stringify([100, 120, 160]));
   check('editor segment bounds follow the booking segment', JSON.stringify(screenSegmentBounds([340, 474], [0], 0)) === JSON.stringify({ left: 0, right: 500 }) && JSON.stringify(screenSegmentBounds([340, 474], [0], 1)) === JSON.stringify({ left: 500, right: 974 }));
 
