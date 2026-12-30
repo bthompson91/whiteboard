@@ -341,6 +341,10 @@ try {
   check('one screen break lands halfway across the whole window', JSON.stringify(roomColumnWidths([1, 1], 840, false, [0], 160)) === JSON.stringify([340, 500]));
   const windowThirds = roomColumnWidths([1, 1, 1], 840, false, [0, 1], 160);
   check('two screen breaks land at window thirds including the date column', Math.abs(160 + windowThirds[0] - 1000 / 3) < 1e-9 && Math.abs(windowThirds[1] - 1000 / 3) < 1e-9 && Math.abs(windowThirds[2] - 1000 / 3) < 1e-9, JSON.stringify(windowThirds));
+  // The scrollbar strip counts inside the last section: the break
+  // still lands halfway across the 1000px window, but the rooms only
+  // fill the 814px visible room area, so no sideways scrollbar.
+  check('screen break counts the scrollbar in the last section, no sideways overflow', JSON.stringify(roomColumnWidths([1, 1], 814, false, [0], 160, 26)) === JSON.stringify([340, 474]));
 
   // --- Markup rides in the shared board file, so it shows on every device ---
   // Markup used to live only in each browser's local storage, so a note

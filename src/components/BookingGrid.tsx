@@ -259,13 +259,12 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
   const units=displayVenue.rooms.map(r=>{const origIndex=venue.rooms.findIndex(o=>o.id===r.id);return roomWidthUnits?.[origIndex]||1.2;});
   const screenBreakAfter=strongBorders(displayVenue.rooms.map(r=>r.id),screenBreaks);
   const screenBreakIndices=screenBreakAfter.flatMap((on,i)=>on?[i]:[]);
-  // A screen break splits the whole window, including the strip the
-  // vertical scrollbar sits in; otherwise the break lands short of
-  // the monitor boundary and the next room peeks onto the wrong
-  // screen. The extra 12px covers window chrome and track rounding
-  // on a window dragged across two monitors, which otherwise left
-  // the break a couple of pixels short on the real board.
-  const widths=roomColumnWidths(units,size.availableWidth+(screenBreakIndices.length?size.scrollbarWidth+12:0),fitToWidth,screenBreakIndices,160);
+  // A screen break splits the whole window. The date column counts
+  // in the first section and the vertical scrollbar strip (plus 12px
+  // of window chrome/rounding) counts in the last, so the break
+  // lands on the monitor boundary without making the board wider
+  // than the visible area and bringing back a sideways scrollbar.
+  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth,screenBreakIndices,160,screenBreakIndices.length?size.scrollbarWidth+12:0);
   const blocks=blocksFor(bookings,displayVenue,salespeople,editingEnabled||showHidden,roomBorders,operableWalls,randomEventColours);
   const strongAfter=strongBorders(displayVenue.rooms.map(r=>r.id),roomBorders);
   const wallOperable=operableWallAfter(displayVenue.rooms.map(r=>r.id),operableWalls);

@@ -81,14 +81,17 @@ export function roomWidthUnits(w:any):Record<RoomType,number> {
     large:validUnit(legacy.large)?roundUnit(legacy.large/small):DEFAULT_ROOM_WIDTH_UNITS.large
   };
 }
-export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth:boolean,screenBreakAfter:number[]=[],leadingWidth=0):number[] {
+export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth:boolean,screenBreakAfter:number[]=[],leadingWidth=0,trailingWidth=0):number[] {
   const safe=units.map(unit=>validUnit(unit)?unit:DEFAULT_ROOM_WIDTH_UNITS.other);
   if(!safe.length)return [];
   // A screen break splits the board into sections. Each section gets
   // an equal share of the whole board width: one break halves the
   // window, two breaks make thirds, and so on. The fixed date column
   // counts inside the first section, so a break lands on the physical
-  // boundary between monitors instead of one date-column past it.
+  // boundary between monitors instead of one date-column past it. The
+  // trailing strip (vertical scrollbar plus window chrome) counts
+  // inside the last section, so the break still lands on the monitor
+  // boundary but the board itself never overflows sideways.
   // Inside a section, Small/Medium/Large keep their unit ratios, but
   // each section has its own unit size, so a section with fewer units
   // renders its rooms wider.
@@ -99,10 +102,10 @@ export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth
     sections.push(safe.slice(start,end+1));
     start=end+1;
   }
-  const boardWidth=availableWidth+Math.max(0,leadingWidth);
+  const boardWidth=availableWidth+Math.max(0,leadingWidth)+Math.max(0,trailingWidth);
   const sectionShare=boardWidth>0?boardWidth/sections.length:0;
   return sections.flatMap((section,index)=>{
-    const roomShare=Math.max(0,sectionShare-(index===0?Math.max(0,leadingWidth):0));
+    const roomShare=Math.max(0,sectionShare-(index===0?Math.max(0,leadingWidth):0)-(index===sections.length-1?Math.max(0,trailingWidth):0));
     const total=section.reduce((sum,unit)=>sum+unit,0);
     const fitted=roomShare>0?roomShare/total:ROOM_UNIT_WIDTH_PX;
     // Fit to width scales the unit down as well as up, so every
