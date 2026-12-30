@@ -2,7 +2,7 @@ import { CSSProperties, MutableRefObject, useCallback, useEffect, useLayoutEffec
 import { addDays, eachDayOfInterval, format, parseISO } from 'date-fns';
 import { Booking, JobEntry } from '../types';
 import { ParsedVenueConfig } from '../lib/venueConfig';
-import { bookingColour, isNoAv, readableText, resolveSalesperson, roomColumnWidths, Salesperson, UNAVAILABLE_SALESPERSON } from '../lib/configuration';
+import { bookingColour, isNoAv, readableText, resolveSalesperson, roomColumnWidths, screenSegmentBounds, Salesperson, UNAVAILABLE_SALESPERSON } from '../lib/configuration';
 import { Block, blocksFor, blockHasJobNumber, blockJobNumber, blockSegments, boardRoomOrder, clock, eventColour, headerGroups, isBlockHidden, likeBookings, memberShortName, relatedBookings, blockCountForBookings, setBlockHidden, strongBorders, operableWallAfter, timeFraction } from '../lib/blocks';
 import { blockTextLayoutForText, clearTextWidthCache, singleLineFontSize, textWidthPerPx } from '../lib/textFit';
 import { applyJobNumberEdits } from '../lib/reviewApply';
@@ -343,6 +343,11 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
   // is only allowed over an operable wall, so a manual merge cannot
   // cross either one.
   const draftRoomIndices=draft?((draft.roomIds&&draft.roomIds.length?draft.roomIds:[draft.roomId]).map(id=>displayVenue.rooms.findIndex(r=>r.id===id)).filter(i=>i>=0)):[];
+  // The editor popup centres in the screen-break segment the clicked
+  // booking sits in, never across the monitor seam.
+  const inspectorRoomIndex=inspectorRooms.length?displayVenue.rooms.findIndex(r=>r.id===inspectorRooms[0]):(draftRoomIndices[0]??0);
+  const inspectorSegment=screenBreakIndices.length&&inspectorRoomIndex>=0?screenSegmentBounds(widths,screenBreakIndices,inspectorRoomIndex,160):null;
+  const inspectorStyle=inspectorSegment?{left:(root.current?.getBoundingClientRect().left||0)+(inspectorSegment.left+inspectorSegment.right)/2,width:Math.min(480,Math.max(280,inspectorSegment.right-inspectorSegment.left-40))}:undefined;
   const mergeLeftBlocked=!draftRoomIndices.length||Math.min(...draftRoomIndices)===0||!!strongAfter[Math.min(...draftRoomIndices)-1]||!wallOperable[Math.min(...draftRoomIndices)-1];
   const mergeRightBlocked=!draftRoomIndices.length||Math.max(...draftRoomIndices)>=displayVenue.rooms.length-1||!!strongAfter[Math.max(...draftRoomIndices)]||!wallOperable[Math.max(...draftRoomIndices)];
   const mergeLeftTitle=!draftRoomIndices.length||Math.min(...draftRoomIndices)===0?undefined:strongAfter[Math.min(...draftRoomIndices)-1]?'A strong border separates this room from the one to the left.':'The wall between these rooms is not operable, so they cannot merge.';
@@ -419,7 +424,7 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
     {draft&&(
       <>
         <div className="inspector-overlay" onClick={closeInspector} />
-        <section className="inspector-panel" aria-label="Booking details">
+        <section className="inspector-panel" aria-label="Booking details" style={inspectorStyle}>
           <header><h3>Booking details</h3><button onClick={closeInspector}>Close</button></header>
           <label>Title<input value={draft.title} onChange={event=>setDraft({...draft,title:event.target.value})}/></label>
           <div style={{display:'flex',alignItems:'flex-end'}}>

@@ -50,7 +50,7 @@ try {
   const { compareImports } = await import(pathToFileURL(join(dir, 'importComparison.js')).href);
   const { applyReview, changeKey, mergeMatchedBooking, applyJobNumberEdits } = await import(pathToFileURL(join(dir, 'reviewApply.js')).href);
   const { dateValue, timeValue, dayKind } = await import(pathToFileURL(join(dir, 'dateTime.js')).href);
-  const { resolveSalesperson, bookingColour, salespersonInitials, UNAVAILABLE_SALESPERSON, isNoAv, boardSettings, readConfiguration, normalizeConfigDoc, writeConfiguration, renameRoomInConfig, roomColumnWidths } = await import(pathToFileURL(join(dir, 'configuration.js')).href);
+  const { resolveSalesperson, bookingColour, salespersonInitials, UNAVAILABLE_SALESPERSON, isNoAv, boardSettings, readConfiguration, normalizeConfigDoc, writeConfiguration, renameRoomInConfig, roomColumnWidths, screenSegmentBounds } = await import(pathToFileURL(join(dir, 'configuration.js')).href);
   const { createSharedFile, parseSharedFile, serializeSharedFile, isGzipBytes, gzNameFor } = await import(pathToFileURL(join(dir, 'sharedFile.js')).href);
   const { blocksFor, blockJobNumber, blockHasJobNumber, blockSegments, strongBorders, operableWallAfter, likeBookings, relatedBookings, blockCountForBookings, timeFraction, assignLanes, isBlockHidden, setBlockHidden, eventColour, spanInRoom, notesMatch, headerGroups, memberShortName, configTableRows, boardRoomOrder } = await import(pathToFileURL(join(dir, 'blocks.js')).href);
   const { fitFontSize, fitWrappedFontSize, fitBlockTextLayout, wrappedLineCount } = await import(pathToFileURL(join(dir, 'textFit.js')).href);
@@ -345,6 +345,7 @@ try {
   // still lands halfway across the 1000px window, but the rooms only
   // fill the 814px visible room area, so no sideways scrollbar.
   check('screen break counts the scrollbar in the last section, no sideways overflow', JSON.stringify(roomColumnWidths([1, 1], 814, false, [0], 160, 26)) === JSON.stringify([340, 474]));
+  check('editor segment bounds follow the booking segment', JSON.stringify(screenSegmentBounds([340, 474], [0], 0)) === JSON.stringify({ left: 0, right: 500 }) && JSON.stringify(screenSegmentBounds([340, 474], [0], 1)) === JSON.stringify({ left: 500, right: 974 }));
 
   // --- Markup rides in the shared board file, so it shows on every device ---
   // Markup used to live only in each browser's local storage, so a note

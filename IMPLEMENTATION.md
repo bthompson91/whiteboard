@@ -131,7 +131,9 @@ Sections, all editable on the Configuration page (see below):
     scrollbar strip counts in the window width for the same reason. A 6px divider marks each
     break on the board; Configuration's "Screen break after" tick box
     inserts or removes one. A screen break fits its sections even when
-    the toolbar Fit to width toggle is off.
+    the toolbar Fit to width toggle is off. The booking editor popup
+    centres inside the segment containing the clicked booking, never
+    across a screen break.
 
 `starterConfiguration` in `configuration.ts` is the blank-venue template used
 when no YAML is loaded.

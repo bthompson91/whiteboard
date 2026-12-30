@@ -354,3 +354,17 @@ export function renameRoomInConfig(d: ConfigDocument, oldName: string, nextName:
   return true;
 }
 export const starterConfiguration=writeConfiguration({site:{name:'New venue'},fields:{booking_name:'Booking: Booking Post As',activity_name:'Booking Event: Name',event_date:'Start Date',start_time:'Start Time 24 Hour',end_time:'End Time 24 Hour',room_name:'Function Room',booking_status:'Booking: Status'},display:{primary_label:'booking_name',secondary_label:'activity_name',allowed_statuses:['Definite']},rooms:{order:['Room 1'],exclude:[],room_aliases:{},room_mappings:{}},timeline_items:['Setup','Teardown'],whiteboard:{room_types:{'Room 1':'other'},room_width_units:{small:1,other:1.2,large:1.6},salespeople:[],room_borders:[],operable_walls:[],screen_breaks:[]}});
+
+// Pixel bounds of the screen-break segment containing a room. The
+// leading date column belongs to the first segment. The booking
+// editor centres itself inside these bounds so it never straddles a
+// monitor seam.
+export function screenSegmentBounds(widths:number[],screenBreakAfter:number[],roomIndex:number,leadingWidth=160):{left:number,right:number} {
+  const breaks=[...new Set(screenBreakAfter.filter(i=>Number.isInteger(i)&&i>=0&&i<widths.length-1))].sort((a,b)=>a-b);
+  const start=[...breaks].reverse().find(i=>i<roomIndex);
+  const startRoom=start===undefined?0:start+1;
+  const endRoom=breaks.find(i=>i>=roomIndex)??widths.length-1;
+  const left=startRoom===0?0:leadingWidth+widths.slice(0,startRoom).reduce((sum,width)=>sum+width,0);
+  const right=leadingWidth+widths.slice(0,endRoom+1).reduce((sum,width)=>sum+width,0);
+  return {left,right};
+}
