@@ -202,6 +202,7 @@ export function buildVenueDoc(choices: WizardChoices): Record<string, any> {
     whiteboard: {
       room_types: Object.fromEntries([...choices.rooms, ...(choices.otherRooms || [])].map(r => [r, 'other'])),
       room_width_units: { small: 1, other: 1.2, large: 1.6 },
+      unit_width_px: 125,
       // Salespeople are always assigned by hand, in the inspector or
       // with paint mode: the people named in a venue's file are the
       // hotel's salespeople, not Encore's, so the wizard creates none.

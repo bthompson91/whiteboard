@@ -313,7 +313,7 @@ try {
   // Fit to width scales the unit itself: 1 + 1.25 + 2.5 = 4.75 units
   // across 950px gives a 200px unit and exact relative widths. Without
   // fit, the unit never drops below its standard 125px, so the same
-  // rooms overflow a 475px board and scroll; spare width still expands
+  // rooms overflow a 475px board and scroll; spare width does not expand
   // them proportionally to fill a wider board.
   const fitted = roomColumnWidths([1, 1.25, 2.5], 950, true);
   check('fit to width fills the available width exactly', fitted.reduce((sum, w) => sum + w, 0) === 950 && fitted[0] === 200 && fitted[1] === 250 && fitted[2] === 500, JSON.stringify(fitted));
@@ -322,7 +322,7 @@ try {
   const unfitted = roomColumnWidths([1, 1.25, 2.5], 475, false);
   check('without fit the unit keeps its standard width', unfitted[0] === 125 && unfitted[1] === 156.25 && unfitted[2] === 312.5, JSON.stringify(unfitted));
   const expanded = roomColumnWidths([1, 1.25, 2.5], 950, false);
-  check('without fit spare width still expands proportionally', expanded[0] === 200 && expanded[1] === 250 && expanded[2] === 500, JSON.stringify(expanded));
+  check('without fit spare width does not expand the unit', expanded[0] === 125 && expanded[1] === 156.25 && expanded[2] === 312.5, JSON.stringify(expanded));
   // Screen breaks split fit-to-width into equal sections: one break
   // halves the room area, two breaks make thirds. Unit ratios hold
   // inside each section, but each section scales independently.
@@ -345,6 +345,7 @@ try {
   // still lands halfway across the 1000px window, but the rooms only
   // fill the 814px visible room area, so no sideways scrollbar.
   check('screen break counts the scrollbar in the last section, no sideways overflow', JSON.stringify(roomColumnWidths([1, 1], 814, false, [0], 160, 26)) === JSON.stringify([340, 474]));
+  check('fit off uses the configured unit pixel size exactly', JSON.stringify(roomColumnWidths([1, 1.2, 1.6], 5000, false, [], 160, 0, 100)) === JSON.stringify([100, 120, 160]));
   check('editor segment bounds follow the booking segment', JSON.stringify(screenSegmentBounds([340, 474], [0], 0)) === JSON.stringify({ left: 0, right: 500 }) && JSON.stringify(screenSegmentBounds([340, 474], [0], 1)) === JSON.stringify({ left: 500, right: 974 }));
 
   // --- Markup rides in the shared board file, so it shows on every device ---

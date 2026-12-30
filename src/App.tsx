@@ -1425,6 +1425,7 @@ export default function App() {
           onSelectedBookingChange={setSelectedBookingId}
           roomWidthUnits={roomWidthUnits}
           roomTypes={roomTypes}
+          unitWidthPx={settings?.unit_width_px ?? 125}
           fitToWidth={fitToWidth}
           scrollToTodayRef={scrollToTodayRef}
         />

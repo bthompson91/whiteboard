@@ -33,6 +33,7 @@ interface Props {
   // columns exactly fill the board width instead of scrolling.
   roomWidthUnits?: number[];
   roomTypes?: RoomType[];
+  unitWidthPx?: number;
   fitToWidth?: boolean;
   showHidden?: boolean;
   // Paint mode: the editor picks a salesperson in the top bar, then
@@ -89,7 +90,7 @@ function laneInsets(block: Block, strongAfter: boolean[], screenBreakAfter: bool
     : `${((laneCount - 1 - lane) / laneCount) * 100}%`;
   return { left, right };
 }
-export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,screenBreaks=[],editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,roomTypes,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
+export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,screenBreaks=[],editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,roomTypes,unitWidthPx=125,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
   const root=useRef<HTMLDivElement>(null),header=useRef<HTMLDivElement>(null);
   const [size,setSize]=useState({day:100,availableWidth:0,scrollbarWidth:0});
   // Text is fitted from canvas measurements. If the board font arrives
@@ -265,7 +266,7 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
   // of window chrome/rounding) counts in the last, so the break
   // lands on the monitor boundary without making the board wider
   // than the visible area and bringing back a sideways scrollbar.
-  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth,screenBreakIndices,160,screenBreakIndices.length?size.scrollbarWidth+12:0);
+  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth,screenBreakIndices,160,screenBreakIndices.length?size.scrollbarWidth+12:0,unitWidthPx);
   const blocks=blocksFor(bookings,displayVenue,salespeople,editingEnabled||showHidden,roomBorders,operableWalls,randomEventColours);
   const strongAfter=strongBorders(displayVenue.rooms.map(r=>r.id),roomBorders);
   const wallOperable=operableWallAfter(displayVenue.rooms.map(r=>r.id),operableWalls);

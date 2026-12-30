@@ -113,8 +113,9 @@ Sections, all editable on the Configuration page (see below):
     relative units, not pixels: Small is always 1 unit and Medium/Large are
     multipliers of Small. The toolbar's per-venue **Fit to width** toggle
     scales the unit itself so all rooms exactly fill the board width; off,
-    one unit keeps its standard rendered width, spare width is shared out
-    proportionally, and a wide venue scrolls sideways. Legacy pixel
+    one unit is exactly `unit_width_px` (default 125, settable in Room
+    configuration), spare width does not expand it, and a wide venue
+    scrolls sideways. Legacy pixel
     `room_widths` / `room_width_min` / `room_width_max` are read only to
     preserve an old venue's proportions and are converted to units on save.
   - `salespeople`: `{ id, name, colour, shortName? }[]`.
