@@ -19,7 +19,7 @@ import {
 import { BookingChange, compareImports } from './lib/importComparison';
 import { mergeMatchedBooking } from './lib/reviewApply';
 import { applyTimetargetRows, parseTimetargetWorkbook, TimetargetSkipped } from './lib/timetargetImport';
-import { parseJobsWorkbook, JobsSkipped } from './lib/jobsImport';
+import { parseJobsText, parseJobsWorkbook, JobsParsed, JobsSkipped } from './lib/jobsImport';
 import { buildWeekendNotesDocx, overnightWindow } from './lib/weekendNotes';
 import { clearMarkupOfType, countMarkupOfType } from './lib/markup';
 import {
@@ -258,6 +258,9 @@ export default function App() {
   const [jobsImportedAt, setJobsImportedAt] = useState<string | null>(null);
   // The last Jobs import's result, shown as a summary dialog.
   const [jobsResult, setJobsResult] = useState<{ count: number; skipped: JobsSkipped[] } | null>(null);
+  const [jobsPasteOpen, setJobsPasteOpen] = useState(false);
+  const [jobsPasteText, setJobsPasteText] = useState('');
+  const [jobsPasteError, setJobsPasteError] = useState<string | null>(null);
   const [printStart, setPrintStart] = useState('');
   const [printEnd, setPrintEnd] = useState('');
   const [printRange, setPrintRange] = useState<{ start: string; end: string } | null>(null);
@@ -1195,17 +1198,29 @@ export default function App() {
   // inspector can offer possible matches for each booking. Nothing is
   // auto-assigned — the editor picks a job from the list, or types a
   // number in. Re-importing replaces the list.
-  const importJobs = async () => {
+  const applyJobsImport = (parsed: JobsParsed) => {
+    setJobs(parsed.jobs);
+    setJobsImportedAt(new Date().toISOString());
+    setJobsResult({ count: parsed.jobs.length, skipped: parsed.skipped });
+    setJobsPasteOpen(false);
+    setJobsPasteText('');
+    setJobsPasteError(null);
+    setError(null);
+  };
+  const importJobsFile = async () => {
     try {
       const file = await pickFileViaInput('.xls,.xlsx,.xml,.csv');
       if (!file) return;
-      const parsed = await parseJobsWorkbook(file);
-      setJobs(parsed.jobs);
-      setJobsImportedAt(new Date().toISOString());
-      setJobsResult({ count: parsed.jobs.length, skipped: parsed.skipped });
-      setError(null);
+      applyJobsImport(await parseJobsWorkbook(file));
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setJobsPasteError(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const importJobsPaste = () => {
+    try {
+      applyJobsImport(parseJobsText(jobsPasteText));
+    } catch (e) {
+      setJobsPasteError(e instanceof Error ? e.message : String(e));
     }
   };
   // Drop the jobs list from the board. Job numbers already set on
@@ -1364,7 +1379,7 @@ export default function App() {
         onOpenLinkFiles={() => setLinkFilesOpen(true)}
         onOpenPrint={openPrintDialog}
         onImportTimes={importTimetargetTimes}
-        onImportJobs={importJobs}
+        onImportJobs={() => { setJobsPasteError(null); setJobsPasteOpen(true); }}
         jobsCount={jobs.length}
         onClearJobs={clearJobs}
         textNoteCount={countMarkupOfType(markup, 'text')}
@@ -1559,6 +1574,30 @@ export default function App() {
             )}
             <footer>
               <button className="primary" onClick={() => setTimetargetResult(null)}>Done</button>
+            </footer>
+          </section>
+        </div>
+      )}
+      {jobsPasteOpen && (
+        <div className="review-overlay">
+          <section className="review-panel" aria-label="Import jobs">
+            <header>
+              <h2>Import jobs</h2>
+              <p>Copy the rows from the sales system and paste them here, or choose the export file. Re-importing replaces the list; nothing is auto-assigned.</p>
+            </header>
+            <textarea
+              autoFocus
+              value={jobsPasteText}
+              onChange={e => { setJobsPasteText(e.target.value); setJobsPasteError(null); }}
+              placeholder="Paste copied job rows here"
+              rows={12}
+              style={{ width: '100%', boxSizing: 'border-box', fontFamily: 'monospace', fontSize: 12 }}
+            />
+            {jobsPasteError && <p style={{ color: '#b71c1c' }}>{jobsPasteError}</p>}
+            <footer>
+              <button onClick={() => setJobsPasteOpen(false)}>Cancel</button>
+              <button onClick={importJobsFile}>Choose file instead</button>
+              <button className="primary" disabled={!jobsPasteText.trim()} onClick={importJobsPaste}>Import pasted jobs</button>
             </footer>
           </section>
         </div>

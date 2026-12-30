@@ -921,7 +921,9 @@ against is `test-data/timetarget-sample.xlsx`, made from real Crown bookings.
 ## Jobs import
 
 Shipped 2026-11-23 (harness 293 checks, live verified). In editor
-mode, the 📋 Jobs button next to ⏱️ Times imports the sales system's
+mode, the 📋 Jobs button next to ⏱️ Times opens a paste box (copy
+rows from the sales system and paste them, Milk Run style) with a
+file chooser as the alternative, importing the sales system's
 jobs export — columns Order Id, Description, Sales Person, Start Date,
 End Date, row 1 the header — as a one-off import, not a linked file.
 The Order Id IS the job number, and the Description is "Area | Event"

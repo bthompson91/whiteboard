@@ -92,37 +92,80 @@ function positionalJobsRows(aoa: unknown[][]): unknown[][] | null {
   return rows.length && rows.filter(matches).length >= Math.ceil(rows.length / 2) ? rows : null;
 }
 
+function parsePositionalJobsRows(positional: unknown[][]): JobsParsed {
+  const jobs: JobEntry[] = [];
+  const skipped: JobsSkipped[] = [];
+  positional.forEach((row, i) => {
+    const orderId = normalizeOrderId(row[1]);
+    const description = String(row[4] ?? '').trim();
+    try {
+      if (!orderId) throw new Error('no Order Id');
+      if (!description) throw new Error('no Description');
+      jobs.push({
+        orderId,
+        description,
+        area: jobArea(description),
+        event: jobEvent(description),
+        salesPerson: String(row[10] ?? '').trim(),
+        company: String(row[6] ?? '').trim(),
+        startDate: dateValue(row[8], false),
+        endDate: dateValue(row[9], false)
+      });
+    } catch (e) {
+      skipped.push({ row: i + 1, reason: e instanceof Error ? e.message : String(e) });
+    }
+  });
+  return { jobs, skipped };
+}
+
+// Copy-paste import, like the Milk Run generator: select the rows in
+// the sales system, copy, paste. Tab-separated rows in the export's
+// fixed column order parse positionally; a pasted header row with the
+// usual column names works too.
+export function parseJobsText(text: string): JobsParsed {
+  const rows = text.split(/\r?\n/).filter(line => line.trim()).map(line => line.split('\t'));
+  if (!rows.length) throw new Error('Nothing pasted.');
+  const positional = positionalJobsRows(rows);
+  if (positional) return parsePositionalJobsRows(positional);
+  const headers = rows[0].map(v => String(v ?? '').trim());
+  const columns = findJobsColumns(headers.filter(Boolean));
+  const index = (name: string | null) => name === null ? -1 : headers.indexOf(name);
+  const at = (row: string[], name: string | null) => {
+    const i = index(name);
+    return i < 0 ? '' : String(row[i] ?? '').trim();
+  };
+  const jobs: JobEntry[] = [];
+  const skipped: JobsSkipped[] = [];
+  rows.slice(1).forEach((row, i) => {
+    const orderId = normalizeOrderId(at(row, columns.orderId));
+    const description = at(row, columns.description);
+    try {
+      if (!orderId) throw new Error('no Order Id');
+      if (!description) throw new Error('no Description');
+      jobs.push({
+        orderId,
+        description,
+        area: jobArea(description),
+        event: jobEvent(description),
+        salesPerson: at(row, columns.salesPerson),
+        company: at(row, columns.company),
+        startDate: dateValue(at(row, columns.startDate), false),
+        endDate: dateValue(at(row, columns.endDate), false)
+      });
+    } catch (e) {
+      skipped.push({ row: i + 2, reason: e instanceof Error ? e.message : String(e) });
+    }
+  });
+  return { jobs, skipped };
+}
+
 export async function parseJobsWorkbook(file: File): Promise<JobsParsed> {
   const { workbook } = await readWorkbook(file);
   const sheet = workbook.Sheets[workbook.SheetNames[0]];
   if (!sheet) throw new Error('Jobs file has no sheets.');
   const aoa = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: '', raw: true }) as unknown[][];
   const positional = positionalJobsRows(aoa);
-  if (positional) {
-    const jobs: JobEntry[] = [];
-    const skipped: JobsSkipped[] = [];
-    positional.forEach((row, i) => {
-      const orderId = normalizeOrderId(row[1]);
-      const description = String(row[4] ?? '').trim();
-      try {
-        if (!orderId) throw new Error('no Order Id');
-        if (!description) throw new Error('no Description');
-        jobs.push({
-          orderId,
-          description,
-          area: jobArea(description),
-          event: jobEvent(description),
-          salesPerson: String(row[10] ?? '').trim(),
-          company: String(row[6] ?? '').trim(),
-          startDate: dateValue(row[8], false),
-          endDate: dateValue(row[9], false)
-        });
-      } catch (e) {
-        skipped.push({ row: i + 1, reason: e instanceof Error ? e.message : String(e) });
-      }
-    });
-    return { jobs, skipped };
-  }
+  if (positional) return parsePositionalJobsRows(positional);
   const headers = (aoa[0] || []).map(v => String(v ?? '').trim()).filter(Boolean);
   const columns = findJobsColumns(headers);
   const records = sheetRecords(workbook, 1);
