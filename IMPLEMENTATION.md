@@ -625,7 +625,12 @@ persistence (`saveLinkedHandle` / `loadLinkedHandle`, DB
   The editor auto-writes it (debounced 500ms) whenever bookings, revision,
   markup or the editor lock change. So editor changes save immediately as
   they are made; the top-bar button is just "🔄 Refresh" (re-read the board
-  file). It is compact JSON through gzip, not pretty text — a 1,500-booking
+  file, then re-read the linked bookings export: an empty board is
+  populated straight from the export with no Import click or review,
+  and changes to a populated board open the import review for the
+  editor). The same auto-load runs on startup when the linked board
+  comes up empty. An empty
+  in-memory board is never auto-written over the linked board file. It is compact JSON through gzip, not pretty text — a 1,500-booking
   board is ~49KB instead of 4.62MB. Old plain `.json` board files still
   open (gzip is detected by magic bytes). There is no import history in
   the file any more: it was only the undo for a bad import, and the

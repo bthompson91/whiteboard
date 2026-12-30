@@ -308,10 +308,12 @@ export default function App() {
     // Re-read THIS venue's shared board so its own jobs list, lock and
     // board are restored; nothing is written back until we've read, so
     // a per-venue jobs list can't be persisted as empty by a reload.
+    let boardBookings: Booking[] = [];
     if (boardHandleRef.current && !cancelledRef.current) {
       try {
         const shared = await readSharedFileFromHandle(boardHandleRef.current);
         if (!cancelledRef.current) {
+          boardBookings = shared.bookings;
           setBookings(shared.bookings);
           setMarkup(shared.markup || []);
           setRevision(c => Math.max(c, shared.revision));
@@ -320,6 +322,30 @@ export default function App() {
           setEditorLock(shared.editorLock ?? null);
         }
       } catch { /* board unreadable; keep keyed cache */ }
+    }
+    // A linked bookings export just works: if the board came up empty,
+    // read the export and put its bookings on the board automatically.
+    // Nobody should have to find an Import button to see their bookings.
+    if (!boardBookings.length && bookingsHandleRef.current && !cancelledRef.current) {
+      try {
+        const record = venues.find(v => v.id === id);
+        const venueConfig = record ? parseVenueConfig(record.yaml) : null;
+        if (venueConfig) {
+          const previousBookings = readBoardCache(id).length ? readBoardCache(id) : (readPreviousImport(id)?.bookings || []);
+          const result = await parseBookingWorkbook(await bookingsHandleRef.current.getFile(), venueConfig, { previousBookings });
+          if (!cancelledRef.current && result.bookings.length) {
+            setBookings(result.bookings);
+            savePreviousImport(id, result.bookings);
+            setLastImport(result);
+            setRevision(c => c + 1);
+            setError(null);
+          } else if (!cancelledRef.current) {
+            setError(`No bookings could be read from ${bookingsHandleRef.current.name}.`);
+          }
+        }
+      } catch (e) {
+        if (!cancelledRef.current) setError(e instanceof Error ? e.message : String(e));
+      }
     }
   };
   // One-time migration of legacy global linked handles to per-venue keys.
@@ -392,7 +418,10 @@ export default function App() {
     // venue's board file.
     if (switchingRef.current) return;
     const handle = boardHandleRef.current;
-    if (!handle || role !== 'editor') return;
+    // Never auto-write an empty board over the linked file: an empty
+    // in-memory board usually means the file has not been read yet,
+    // and writing it would wipe everyone's bookings.
+    if (!handle || role !== 'editor' || bookings.length === 0) return;
     const timer = window.setTimeout(() => {
       writeSharedFileToHandle(handle, createSharedFile(bookings, revision, markup, editorLock, jobs, jobsImportedAt)).catch(e => {
         setError(e instanceof Error ? e.message : String(e));
@@ -1090,6 +1119,11 @@ export default function App() {
       setLinkedFiles(current => ({ ...current, bookings: handle.name }));
       if (activeVenueId) await saveLinkedHandle(linkedKey(LINKED_BOOKINGS, activeVenueId), handle);
       setError(null);
+      // Linking is enough: read it straight away. An empty board is
+      // populated by Refresh's auto-load path; otherwise the import
+      // review opens with whatever changed.
+      if (!bookings.length) await saveAndRefresh();
+      else await importEventsFile();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }
@@ -1219,7 +1253,7 @@ export default function App() {
   // Refresh only: re-read the linked board file. This is what a viewer
   // does, and what the board does automatically every 30 seconds in
   // viewer mode.
-  const refreshBoard = async () => {
+  const refreshBoard = async (): Promise<Booking[] | null> => {
     if (boardHandleRef.current) {
       const shared = await readSharedFileFromHandle(boardHandleRef.current);
       setBookings(shared.bookings);
@@ -1230,8 +1264,11 @@ export default function App() {
       setEditorLock(shared.editorLock ?? null);
       setJobs(shared.jobs || []);
       setJobsImportedAt(shared.jobsImportedAt || null);
+      setError(null);
+      return shared.bookings;
     }
     setError(null);
+    return null;
   };
   // Refresh. Saving is automatic — the board writes itself back to
   // its linked file half a second after the editor changes it — so
@@ -1244,14 +1281,34 @@ export default function App() {
     setSaving(true);
     try {
       if (role !== 'viewer') {
-        if (boardHandleRef.current && role === 'editor') {
+        if (boardHandleRef.current && role === 'editor' && bookings.length > 0) {
           await writeSharedFileToHandle(boardHandleRef.current, createSharedFile(bookings, revision, markup, editorLock, jobs, jobsImportedAt));
         }
         if (yamlHandleRef.current) {
           await writeLinkedFile(yamlHandleRef.current, yamlText, 'text/yaml');
         }
       }
-      await refreshBoard();
+      const refreshed = await refreshBoard();
+      // Refresh also re-reads the linked bookings export, as the Link
+      // files panel promises. An empty board is populated straight
+      // from the export, no Import click and no review. Changes to a
+      // board that already has bookings go through the review panel
+      // for the editor; no changes means no panel.
+      if (venue && bookingsHandleRef.current) {
+        const previousBookings = refreshed?.length
+          ? refreshed
+          : (bookings.length ? bookings : (activeVenueId ? (readBoardCache(activeVenueId).length ? readBoardCache(activeVenueId) : (readPreviousImport(activeVenueId)?.bookings || [])) : []));
+        const result = await parseBookingWorkbook(await bookingsHandleRef.current.getFile(), venue, { previousBookings });
+        if (!refreshed?.length && !bookings.length && result.bookings.length) {
+          setBookings(result.bookings);
+          if (activeVenueId) savePreviousImport(activeVenueId, result.bookings);
+          setLastImport(result);
+          setRevision(c => c + 1);
+          setError(null);
+        } else if (role === 'editor' && (result.comparison.changes.some(change => change.type !== 'unchanged') || result.rowErrors?.length)) {
+          handleBookingsLoaded(result);
+        }
+      }
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
