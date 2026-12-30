@@ -260,10 +260,12 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
   const screenBreakAfter=strongBorders(displayVenue.rooms.map(r=>r.id),screenBreaks);
   const screenBreakIndices=screenBreakAfter.flatMap((on,i)=>on?[i]:[]);
   // A screen break splits the whole window, including the strip the
-  // vertical scrollbar sits in; otherwise the break lands half a
-  // scrollbar short of the monitor boundary and the next room peeks
-  // onto the wrong screen.
-  const widths=roomColumnWidths(units,size.availableWidth+(screenBreakIndices.length?size.scrollbarWidth:0),fitToWidth,screenBreakIndices,160);
+  // vertical scrollbar sits in; otherwise the break lands short of
+  // the monitor boundary and the next room peeks onto the wrong
+  // screen. The extra 12px covers window chrome and track rounding
+  // on a window dragged across two monitors, which otherwise left
+  // the break a couple of pixels short on the real board.
+  const widths=roomColumnWidths(units,size.availableWidth+(screenBreakIndices.length?size.scrollbarWidth+12:0),fitToWidth,screenBreakIndices,160);
   const blocks=blocksFor(bookings,displayVenue,salespeople,editingEnabled||showHidden,roomBorders,operableWalls,randomEventColours);
   const strongAfter=strongBorders(displayVenue.rooms.map(r=>r.id),roomBorders);
   const wallOperable=operableWallAfter(displayVenue.rooms.map(r=>r.id),operableWalls);
