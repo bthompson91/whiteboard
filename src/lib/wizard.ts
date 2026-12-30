@@ -201,7 +201,7 @@ export function buildVenueDoc(choices: WizardChoices): Record<string, any> {
     timeline_items: [choices.setupLabel, choices.teardownLabel].filter(Boolean),
     whiteboard: {
       room_types: Object.fromEntries([...choices.rooms, ...(choices.otherRooms || [])].map(r => [r, 'other'])),
-      room_widths: { large: 200, small: 125, other: 150 },
+      room_width_units: { small: 1, other: 1.2, large: 1.6 },
       // Salespeople are always assigned by hand, in the inspector or
       // with paint mode: the people named in a venue's file are the
       // hotel's salespeople, not Encore's, so the wizard creates none.

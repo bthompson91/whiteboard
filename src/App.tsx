@@ -51,7 +51,7 @@ import {
 } from './lib/venueRegistry';
 import {
   VenueRecord, VenueId, newVenueId, loadVenues, saveVenues, loadActiveVenueId, saveActiveVenueId,
-  markupKey, boardCacheKey, revisionKey, previousImportKey, roleKey, editorSessionKey, venueYamlKey,
+  markupKey, boardCacheKey, revisionKey, previousImportKey, roleKey, editorSessionKey, fitToWidthKey, venueYamlKey,
   clearVenueStorage, clearAllAppStorage, migrateLegacyVenue,
   safeSetItem, safeRemoveItem, LEGACY_IMPORT_HISTORY_KEY,
   linkedKey, LINKED_BOARD, LINKED_YAML, LINKED_BOOKINGS, LEGACY_LINKED_KEYS,
@@ -101,6 +101,9 @@ function storedRole(id: VenueId): BoardRole {
     return stored === 'viewer' || stored === 'editor' ? stored : 'viewer';
   } catch { return 'viewer'; }
 }
+function storedFitToWidth(id: VenueId): boolean {
+  try { return localStorage.getItem(fitToWidthKey(id)) === '1'; } catch { return false; }
+}
 export default function App() {
   const [initial] = useState(startup);
   // Multi-venue registry. A stable venueId keys all per-venue state;
@@ -130,8 +133,8 @@ export default function App() {
     if (!yamlText) return null;
     try { return boardSettings(readConfiguration(yamlText)); } catch { return null; }
   }, [yamlText]);
-  const roomBaseWidths = useMemo(
-    () => venue?.rooms.map(room => settings?.room_widths[settings.room_types[room.id.trim()] || 'other'] || 175),
+  const roomWidthUnits = useMemo(
+    () => venue?.rooms.map(room => settings?.room_width_units[settings.room_types[room.id.trim()] || 'other'] || 1.2),
     [venue, settings]
   );
   const [role, setRole] = useState<BoardRole>(() => initial.activeId ? storedRole(initial.activeId) : 'viewer');
@@ -172,6 +175,20 @@ export default function App() {
   // restored from the inspector. Hidden bookings already show while
   // unlocked; this is the explicit toggle issue #2 asks for.
   const [showHidden, setShowHidden] = useState(false);
+  // Fit to width is a per-venue view preference on this machine: a wide
+  // venue can fit on the wall display while another keeps its standard
+  // unit width and scrolls. It is not venue data, so it stays local.
+  const [fitToWidth, setFitToWidth] = useState(() => initial.activeId ? storedFitToWidth(initial.activeId) : false);
+  useEffect(() => {
+    setFitToWidth(activeVenueId ? storedFitToWidth(activeVenueId) : false);
+  }, [activeVenueId]);
+  const toggleFitToWidth = () => {
+    const next = !fitToWidth;
+    setFitToWidth(next);
+    if (activeVenueId) {
+      try { localStorage.setItem(fitToWidthKey(activeVenueId), next ? '1' : '0'); } catch { /* ignore */ }
+    }
+  };
   // Paint mode: the editor picks a salesperson in the top bar, then
   // clicks blocks to paint them in that colour. Turning it on picks
   // the first salesperson so it is ready to paint straight away.
@@ -1260,6 +1277,7 @@ export default function App() {
         editingEnabled={editingEnabled}
         markupMode={markupMode}
         showHidden={showHidden}
+        fitToWidth={fitToWidth}
         paintMode={paintMode}
         paintSalespersonId={paintSalespersonId}
         paintApplyAll={paintApplyAll}
@@ -1269,6 +1287,7 @@ export default function App() {
         revision={revision}
         onToggleEditing={() => setEditingEnabled(value => !value)}
         onToggleShowHidden={() => setShowHidden(value => !value)}
+        onToggleFitToWidth={toggleFitToWidth}
         onTogglePaintMode={togglePaintMode}
         onPaintSalespersonChange={setPaintSalespersonId}
         onPaintApplyAllChange={setPaintApplyAll}
@@ -1327,8 +1346,8 @@ export default function App() {
           selectedBookingId={selectedBookingId}
           onBookingsChange={handleBookingsChange}
           onSelectedBookingChange={setSelectedBookingId}
-          roomBaseWidths={roomBaseWidths}
-          roomWidthMin={settings?.room_width_min || 125}
+          roomWidthUnits={roomWidthUnits}
+          fitToWidth={fitToWidth}
           scrollToTodayRef={scrollToTodayRef}
         />
         <MarkupLayer
@@ -1537,8 +1556,7 @@ export default function App() {
           markup={markup}
           startDate={printRange.start}
           endDate={printRange.end}
-          roomBaseWidths={roomBaseWidths}
-          roomWidthMin={settings?.room_width_min || 125}
+          roomWidthUnits={roomWidthUnits}
           onClose={() => setPrintRange(null)}
         />
       )}

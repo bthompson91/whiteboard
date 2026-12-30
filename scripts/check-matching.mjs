@@ -49,7 +49,7 @@ try {
   const { compareImports } = await import(pathToFileURL(join(dir, 'importComparison.js')).href);
   const { applyReview, changeKey, mergeMatchedBooking, applyJobNumberEdits } = await import(pathToFileURL(join(dir, 'reviewApply.js')).href);
   const { dateValue, timeValue, dayKind } = await import(pathToFileURL(join(dir, 'dateTime.js')).href);
-  const { resolveSalesperson, bookingColour, salespersonInitials, UNAVAILABLE_SALESPERSON, isNoAv, boardSettings, readConfiguration, normalizeConfigDoc, writeConfiguration, renameRoomInConfig } = await import(pathToFileURL(join(dir, 'configuration.js')).href);
+  const { resolveSalesperson, bookingColour, salespersonInitials, UNAVAILABLE_SALESPERSON, isNoAv, boardSettings, readConfiguration, normalizeConfigDoc, writeConfiguration, renameRoomInConfig, roomColumnWidths } = await import(pathToFileURL(join(dir, 'configuration.js')).href);
   const { createSharedFile, parseSharedFile, serializeSharedFile, isGzipBytes, gzNameFor } = await import(pathToFileURL(join(dir, 'sharedFile.js')).href);
   const { blocksFor, blockJobNumber, blockHasJobNumber, blockSegments, strongBorders, operableWallAfter, likeBookings, relatedBookings, blockCountForBookings, timeFraction, fitFontSize, assignLanes, isBlockHidden, setBlockHidden, eventColour, spanInRoom, notesMatch, headerGroups, memberShortName, configTableRows, boardRoomOrder } = await import(pathToFileURL(join(dir, 'blocks.js')).href);
   const { pointFromAnchor, anchorFromPoint } = await import(pathToFileURL(join(dir, 'markupAnchor.js')).href);
@@ -57,7 +57,7 @@ try {
   const { parseVenueConfig, resolveRooms, expandMappingMembers } = await import(pathToFileURL(join(dir, 'venueConfig.js')).href);
   const { detectHeaderRow, headerCandidates, suggestFieldMapping, detectRoomSeparator, splitRoomValue, roomParts, dataRecords, columnValues, countInRange, buildVenueDoc, buildVenueYaml, previewRow } = await import(pathToFileURL(join(dir, 'wizard.js')).href);
   const { sheetRecords, parseMultiDayDays, parseBookingWorkbook } = await import(pathToFileURL(join(dir, 'bookingImport.js')).href);
-  const { venueKey, linkedKey, venueYamlKey, boardCacheKey, markupKey, revisionKey, previousImportKey, roleKey, editorSessionKey, VENUE_KEY_BASES } = await import(pathToFileURL(join(dir, 'venueStore.js')).href);
+  const { venueKey, linkedKey, venueYamlKey, boardCacheKey, markupKey, revisionKey, previousImportKey, roleKey, editorSessionKey, fitToWidthKey, VENUE_KEY_BASES } = await import(pathToFileURL(join(dir, 'venueStore.js')).href);
   const { parseRegistry, canSeeAllVenues, mergeVenues, upsertVenue, removeVenueFromRegistry, emptyRegistry, serializeRegistry, REGISTRY_FORMAT, REGISTRY_VERSION, REGISTRY_FILENAME } = await import(pathToFileURL(join(dir, 'venueRegistry.js')).href);
   const { findTimetargetColumns, resolveTimetargetRoom, resolveTimetargetRooms, normalizeTimetargetArea, shortFunctionName, eventMatchesEvent, timetargetNoteKey, timetargetNoteText, parseTimetargetWorkbook, applyTimetargetRows } = await import(pathToFileURL(join(dir, 'timetargetImport.js')).href);
   const { findJobsColumns, jobArea, jobEvent, jobNameScore, salesPersonMatches, jobSalesperson, findJobCandidates, parseJobsWorkbook } = await import(pathToFileURL(join(dir, 'jobsImport.js')).href);
@@ -279,29 +279,40 @@ try {
   const palette = [{ id: 'sp-1', name: 'Alex', colour: '#3366cc' }];
   check('Unavailable is the grey built-in option', UNAVAILABLE_SALESPERSON.name === 'Unavailable' && UNAVAILABLE_SALESPERSON.colour === '#9aa0a6');
 
-  // --- Room widths: the type widths above the table apply to all ---
+  // --- Room widths: relative units, Small = 1 ---
   // A room type key with a stray space must still match the room, so
-  // the width set for that type is the width the room gets instead of
-  // silently falling back to Medium.
-  const widthSettings = boardSettings({ whiteboard: { room_types: { 'Palladium A ': 'large', 'River Room 1': 'small' }, room_widths: { large: 400, small: 125, other: 150 } } });
-  check('room type keys are trimmed so the width applies', widthSettings.room_types['Palladium A'] === 'large' && widthSettings.room_types['River Room 1'] === 'small' && widthSettings.room_widths.large === 400, JSON.stringify(widthSettings.room_types));
-  // Every type obeys its width, not just Medium: a large room gets the
-  // large width, a small room the small width, a medium room the medium
-  // width. (This is the lookup the board does per room.)
-  const widthFor = (settings, room) => settings.room_widths[settings.room_types[room.trim()] || 'other'] || 175;
-  check('large rooms obey the large width', widthFor(widthSettings, 'Palladium A') === 400);
-  check('small rooms obey the small width', widthFor(widthSettings, 'River Room 1') === 125);
-  check('medium rooms obey the medium width', widthFor(widthSettings, 'Garden Room 1') === 150);
-  check('a room with no type falls back to the medium width', widthFor(boardSettings({ whiteboard: { room_widths: { large: 400, small: 125, other: 150 } } }), 'Unknown Room') === 150);
-  // --- Room width limits are settable, not hard-coded ---
-  // The 125-600 defaults can be widened or narrowed in Configuration,
-  // and the three widths are validated against the set limits.
-  const wideSettings = boardSettings({ whiteboard: { room_types: { 'Palladium A': 'large', 'River Room 1': 'small' }, room_width_min: 80, room_width_max: 900, room_widths: { large: 800, small: 80, other: 150 } } });
-  check('width limits default to 125 and 600', boardSettings({ whiteboard: {} }).room_width_min === 125 && boardSettings({ whiteboard: {} }).room_width_max === 600);
-  check('a width above the old 600 cap is allowed when the limit is raised', wideSettings.room_widths.large === 800 && widthFor(wideSettings, 'Palladium A') === 800);
-  check('a width below the old 125 floor is allowed when the limit is lowered', wideSettings.room_widths.small === 80);
-  check('a width outside the set limits is rejected', (() => { try { readConfiguration(`rooms:\n  order: [Room 1]\nwhiteboard:\n  room_width_min: 80\n  room_width_max: 900\n  room_widths:\n    large: 901\n`, false); return false; } catch (e) { return String(e.message || e).includes('80 to 900'); } })());
-  check('a maximum below the minimum is rejected', (() => { try { readConfiguration(`rooms:\n  order: [Room 1]\nwhiteboard:\n  room_width_min: 500\n  room_width_max: 100\n`, false); return false; } catch (e) { return String(e.message || e).includes('must not be less than the minimum'); } })());
+  // the units set for that type apply instead of silently falling back
+  // to Medium.
+  const widthSettings = boardSettings({ whiteboard: { room_types: { 'Palladium A ': 'large', 'River Room 1': 'small' }, room_width_units: { small: 1, other: 1.25, large: 2.5 } } });
+  check('room type keys are trimmed so the units apply', widthSettings.room_types['Palladium A'] === 'large' && widthSettings.room_types['River Room 1'] === 'small' && widthSettings.room_width_units.large === 2.5, JSON.stringify(widthSettings.room_types));
+  const unitsFor = (settings, room) => settings.room_width_units[settings.room_types[room.trim()] || 'other'];
+  check('small is one unit', unitsFor(widthSettings, 'River Room 1') === 1);
+  check('medium is a multiplier of small', unitsFor(widthSettings, 'Garden Room 1') === 1.25);
+  check('large is a multiplier of small', unitsFor(widthSettings, 'Palladium A') === 2.5);
+  check('a room with no type falls back to medium units', unitsFor(boardSettings({ whiteboard: { room_width_units: { small: 1, other: 1.25, large: 2.5 } } }), 'Unknown Room') === 1.25);
+  check('default units keep the old proportions', JSON.stringify(boardSettings({ whiteboard: {} }).room_width_units) === JSON.stringify({ small: 1, other: 1.2, large: 1.6 }));
+  check('a hand-written small value is normalised to one unit', JSON.stringify(boardSettings({ whiteboard: { room_width_units: { small: 2, other: 3, large: 5 } } }).room_width_units) === JSON.stringify({ small: 1, other: 1.5, large: 2.5 }));
+  // Legacy pixel widths convert by proportion: 80/150/800 becomes
+  // 1 / 1.875 / 10 units, so an old venue keeps its relative sizes.
+  const legacySettings = boardSettings({ whiteboard: { room_width_min: 80, room_width_max: 900, room_widths: { large: 800, small: 80, other: 150 } } });
+  check('legacy pixel widths convert to small-relative units', JSON.stringify(legacySettings.room_width_units) === JSON.stringify({ small: 1, other: 1.875, large: 10 }), JSON.stringify(legacySettings.room_width_units));
+  check('new units win over legacy pixel widths', boardSettings({ whiteboard: { room_width_units: { small: 1, other: 1.5, large: 2 }, room_widths: { small: 80, other: 150, large: 800 } } }).room_width_units.large === 2);
+  const migrated = normalizeConfigDoc({ rooms: { order: ['Room 1'] }, whiteboard: { room_width_min: 80, room_width_max: 900, room_widths: { small: 80, other: 150, large: 800 } } });
+  check('saving migrates legacy widths to units and drops pixels', migrated.whiteboard.room_width_units.large === 10 && !('room_widths' in migrated.whiteboard) && !('room_width_min' in migrated.whiteboard) && !('room_width_max' in migrated.whiteboard), JSON.stringify(migrated.whiteboard));
+  check('a unit multiplier outside 0.1 to 10 is rejected', (() => { try { readConfiguration(`rooms:\n  order: [Room 1]\nwhiteboard:\n  room_width_units:\n    large: 10.1\n`, false); return false; } catch (e) { return String(e.message || e).includes('0.1 to 10'); } })());
+  // Fit to width scales the unit itself: 1 + 1.25 + 2.5 = 4.75 units
+  // across 950px gives a 200px unit and exact relative widths. Without
+  // fit, the unit never drops below its standard 125px, so the same
+  // rooms overflow a 475px board and scroll; spare width still expands
+  // them proportionally to fill a wider board.
+  const fitted = roomColumnWidths([1, 1.25, 2.5], 950, true);
+  check('fit to width fills the available width exactly', fitted.reduce((sum, w) => sum + w, 0) === 950 && fitted[0] === 200 && fitted[1] === 250 && fitted[2] === 500, JSON.stringify(fitted));
+  const shrunk = roomColumnWidths([1, 1.25, 2.5], 475, true);
+  check('fit to width scales the unit down', shrunk[0] === 100 && shrunk[1] === 125 && shrunk[2] === 250, JSON.stringify(shrunk));
+  const unfitted = roomColumnWidths([1, 1.25, 2.5], 475, false);
+  check('without fit the unit keeps its standard width', unfitted[0] === 125 && unfitted[1] === 156.25 && unfitted[2] === 312.5, JSON.stringify(unfitted));
+  const expanded = roomColumnWidths([1, 1.25, 2.5], 950, false);
+  check('without fit spare width still expands proportionally', expanded[0] === 200 && expanded[1] === 250 && expanded[2] === 500, JSON.stringify(expanded));
 
   // --- Markup rides in the shared board file, so it shows on every device ---
   // Markup used to live only in each browser's local storage, so a note
@@ -1550,6 +1561,7 @@ try {
   check('previousImportKey per venue', previousImportKey('v1') === 'whiteboard-previous-import:v1');
   check('roleKey per venue', roleKey('v1') === 'whiteboard-role:v1');
   check('editorSessionKey per venue', editorSessionKey('v1') === 'whiteboard-editor-session:v1');
+  check('fitToWidthKey per venue', fitToWidthKey('v1') === 'whiteboard-fit-to-width:v1');
   check('linkedKey namespaces handle kind by id', linkedKey('board', 'v1') === 'board:v1' && linkedKey('yaml', 'v1') === 'yaml:v1' && linkedKey('bookings', 'v1') === 'bookings:v1');
   check('linkedKey separates venues', linkedKey('board', 'a') !== linkedKey('board', 'b'));
   // parsed venue carries timeline_items; no global-storage read

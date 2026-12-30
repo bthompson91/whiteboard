@@ -109,9 +109,14 @@ Sections, all editable on the Configuration page (see below):
   - `room_types`: room name → `large` | `small` | `other` (`other` is the
     medium/default size). Keys are trimmed on read so a stray space cannot
     silently fall back to medium.
-  - `room_widths`: `{ large: 200, small: 125, other: 150 }` (pixels).
-  - `room_width_min` / `room_width_max`: settable limits (default 125/600).
-    The three widths are clamped to them.
+  - `room_width_units`: `{ small: 1, other: 1.2, large: 1.6 }`. Widths are
+    relative units, not pixels: Small is always 1 unit and Medium/Large are
+    multipliers of Small. The toolbar's per-venue **Fit to width** toggle
+    scales the unit itself so all rooms exactly fill the board width; off,
+    one unit keeps its standard rendered width, spare width is shared out
+    proportionally, and a wide venue scrolls sideways. Legacy pixel
+    `room_widths` / `room_width_min` / `room_width_max` are read only to
+    preserve an old venue's proportions and are converted to units on save.
   - `salespeople`: `{ id, name, colour, shortName? }[]`.
   - `room_borders`: room names after which a strong (3px) border is drawn.
   - `operable_walls`: room names after which the wall to the next room is

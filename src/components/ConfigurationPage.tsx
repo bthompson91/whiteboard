@@ -18,41 +18,28 @@ const FIELD_KEYS: Array<{ key:string; label:string; optional?:boolean }> = [
 // the venue's export file, so there is no job-number mapping to offer
 // here. Job numbers are added to bookings later, in the inspector.
 const DATE_FORMATS = ['DD/MM/YYYY', 'MM/DD/YYYY', 'YYYY-MM-DD'];
-// A width field that commits as you type, so clicking "Apply and save"
-// while the field still has focus can never lose the value (the old
-// defaultValue + onBlur field only committed when it lost focus). The
-// key is the type only: keying it on the value remounted the input on
-// every commit, which dropped focus mid-typing and made the Large and
-// Small fields look as if they never took. The text syncs from the
-// value when it changes from outside (another edit, Apply and save).
-function WidthInput({type,value,min,max,onCommit,onInvalid}:{type:RoomType;value:number;min:number;max:number;onCommit:(n:number)=>void;onInvalid:()=>void}){
+// A unit multiplier field that commits as you type, so clicking
+// "Apply and save" while the field still has focus can never lose the
+// value. Small is fixed at 1 unit; Medium and Large are multipliers of
+// Small, so fractions such as 1.25 are expected. The text is not synced
+// back while the field is focused, or typing "1." would snap to "1"
+// before the fraction could be typed.
+function UnitInput({type,value,onCommit,onInvalid}:{type:RoomType;value:number;onCommit:(n:number)=>void;onInvalid:()=>void}){
   const [text,setText]=useState(String(value));
-  useEffect(()=>{setText(String(value));},[value]);
-  const label=type==='other'?'Medium':type==='small'?'Small':'Large';
-  return <label>{label} width (px) <input type="number" min={min} max={max} value={text} onChange={e=>{
+  const [focused,setFocused]=useState(false);
+  useEffect(()=>{if(!focused)setText(String(value));},[value,focused]);
+  const label=type==='other'?'Medium':'Large';
+  return <label>{label} multiplier <input type="number" min={0.1} max={10} step={0.05} value={text} onFocus={()=>setFocused(true)} onChange={e=>{
     const next=e.target.value;setText(next);
     const n=Number(next);
-    if(next.trim()!==''&&Number.isFinite(n)&&n>=min&&n<=max)onCommit(n);
+    if(next.trim()!==''&&Number.isFinite(n)&&n>=0.1&&n<=10)onCommit(n);
   }} onBlur={()=>{
+    setFocused(false);
     const n=Number(text);
-    if(text.trim()===''||!Number.isFinite(n)||n<min||n>max){setText(String(value));onInvalid();}
-  }} /></label>;
+    if(text.trim()===''||!Number.isFinite(n)||n<0.1||n>10){setText(String(value));onInvalid();}
+  }} /> × Small</label>;
 }
-// A min/max limit field for the room widths. The limits are settable so
-// a venue is not stuck with the 125-600 defaults: a room can be narrower
-// or wider than that. Changing a limit re-clamps the three widths to it.
-function LimitInput({label,value,min,max,onCommit,onInvalid}:{label:string;value:number;min:number;max:number;onCommit:(n:number)=>void;onInvalid:()=>void}){
-  const [text,setText]=useState(String(value));
-  useEffect(()=>{setText(String(value));},[value]);
-  return <label>{label} (px) <input type="number" min={min} max={max} value={text} onChange={e=>{
-    const next=e.target.value;setText(next);
-    const n=Number(next);
-    if(next.trim()!==''&&Number.isFinite(n)&&n>=min&&n<=max)onCommit(n);
-  }} onBlur={()=>{
-    const n=Number(text);
-    if(text.trim()===''||!Number.isFinite(n)||n<min||n>max){setText(String(value));onInvalid();}
-  }} /></label>;
-}
+const formatUnits=(n:number):string=>String(Math.round(n*10000)/10000);
 // A room-name field that commits on blur (or Enter), not per keystroke:
 // the row is keyed by the room name, so committing mid-typing would
 // remount the row and drop focus after the first character. A blank or
@@ -96,7 +83,8 @@ export default function ConfigurationPage({yamlText,hasBookings,onSave,onClose}:
   // after the first character). The functional updater runs each change
   // against the text the previous change produced, so rapid edits compose.
   const change=(fn:(d:ConfigDocument)=>void)=>{setText(current=>{try{const currentDoc=readConfiguration(current,false);const next=structuredClone(currentDoc);fn(next);return writeConfiguration(next);}catch{return current;}});setMessage('');};
-  const updateSettings=(fn:(s:ReturnType<typeof boardSettings>)=>void)=>change(d=>{const s=boardSettings(d);fn(s);d.whiteboard={...(d.whiteboard||{}),...s};});
+  const writeSettings=(d:ConfigDocument,s:ReturnType<typeof boardSettings>)=>{d.whiteboard={...(d.whiteboard||{}),...s};delete d.whiteboard.room_widths;delete d.whiteboard.room_width_min;delete d.whiteboard.room_width_max;};
+  const updateSettings=(fn:(s:ReturnType<typeof boardSettings>)=>void)=>change(d=>{const s=boardSettings(d);fn(s);writeSettings(d,s);});
   const importFile=async(e:ChangeEvent<HTMLInputElement>)=>{const file=e.currentTarget.files?.[0];e.currentTarget.value='';if(!file)return;try{const next=await file.text();readConfiguration(next);renamesRef.current={};setText(next);setMessage('YAML loaded into draft. Apply it to update the board.');}catch(error){setMessage(error instanceof Error?error.message:String(error));}};
   // Save trims stray whitespace from names and mappings, then validates
   // strictly: an empty field mapping fails here with a message instead of
@@ -126,7 +114,7 @@ export default function ConfigurationPage({yamlText,hasBookings,onSave,onClose}:
   // can carry it through to bookings and notes. A name another room
   // already has is refused with a message and the field resets.
   const renameRoom=(oldName:string,nextName:string):boolean=>{if(!doc)return false;const next=structuredClone(doc);if(!renameRoomInConfig(next,oldName,nextName)){setMessage(`A room called "${nextName.trim()}" already exists.`);return false;}for(const k of Object.keys(renamesRef.current))if(renamesRef.current[k]===oldName)renamesRef.current[k]=nextName.trim();renamesRef.current[oldName]=nextName.trim();setText(writeConfiguration(next));setMessage('');return true;};
-  function updateSettingsInPlace(d:ConfigDocument,room:string){const s=boardSettings(d);delete s.room_types[room.trim()];d.whiteboard={...(d.whiteboard||{}),...s};}
+  function updateSettingsInPlace(d:ConfigDocument,room:string){const s=boardSettings(d);delete s.room_types[room.trim()];writeSettings(d,s);}
   // The rooms table is grouped: a combined room renders as a parent row
   // with its member rooms as indented child rows beneath it (see
   // configTableRows in lib/blocks). The Combined room column holds the
@@ -207,14 +195,13 @@ export default function ConfigurationPage({yamlText,hasBookings,onSave,onClose}:
           <p>Allowed statuses</p>
           <StringList label="Allowed status" values={Array.isArray(doc.display?.allowed_statuses)?(doc.display.allowed_statuses as string[]):[]} onChange={next=>change(d=>{d.display={...(d.display||{}),allowed_statuses:next};})} />
         </section>
-        <section><h2>Room configuration</h2><p>Large rooms use wider columns; small rooms use narrower columns. Base widths are minimums; columns expand proportionally if the screen has spare space. The room name itself is editable: renaming a room renames it everywhere in the configuration, and its bookings and notes follow it. Tick “Strong Border After” to draw a strong border after a room, so a block of rooms reads as one section — Palladium C3, for example, puts a strong border between Palladium and River Room. Days are separated by the same strong border. The “Alias” column holds the other names a room is called in the export file, comma separated — each alias reads as that room. The “Timetarget Area Name” column holds the TimeTarget area a room belongs to, for the rostering import. The “Operable wall” tick box sits on the border between two rooms: tick it when the wall between this room and the next can be opened, so bookings can merge across them. A wall that is not ticked is fixed, and no booking merges across it.</p>
+        <section><h2>Room configuration</h2><p>Room widths are relative units, not pixels: Small is 1 unit, and Medium and Large are multipliers of Small. With “Fit to width” on in the toolbar, the unit itself scales down or up so every room fits the board width while those ratios stay exact. With it off, one unit keeps its standard width, spare screen width is shared out proportionally, and a wide venue scrolls sideways. The room name itself is editable: renaming a room renames it everywhere in the configuration, and its bookings and notes follow it. Tick “Strong Border After” to draw a strong border after a room, so a block of rooms reads as one section — Palladium C3, for example, puts a strong border between Palladium and River Room. Days are separated by the same strong border. The “Alias” column holds the other names a room is called in the export file, comma separated — each alias reads as that room. The “Timetarget Area Name” column holds the TimeTarget area a room belongs to, for the rostering import. The “Operable wall” tick box sits on the border between two rooms: tick it when the wall between this room and the next can be opened, so bookings can merge across them. A wall that is not ticked is fixed, and no booking merges across it.</p>
           <div className="configuration-widths">
-            <LimitInput label="Minimum width" value={settings.room_width_min} min={1} max={2000} onCommit={n=>updateSettings(s=>{s.room_width_min=n;if(s.room_width_max<n)s.room_width_max=n;for(const t of ['large','small','other'] as RoomType[])s.room_widths[t]=Math.max(n,Math.min(s.room_width_max,s.room_widths[t]));})} onInvalid={()=>setMessage('Use a minimum width from 1 to 2000 pixels.')} />
-            <LimitInput label="Maximum width" value={settings.room_width_max} min={1} max={5000} onCommit={n=>updateSettings(s=>{s.room_width_max=n;if(s.room_width_min>n)s.room_width_min=n;for(const t of ['large','small','other'] as RoomType[])s.room_widths[t]=Math.max(s.room_width_min,Math.min(n,s.room_widths[t]));})} onInvalid={()=>setMessage('Use a maximum width from 1 to 5000 pixels.')} />
+            <label>Small width <input type="number" value={1} disabled aria-label="Small width in units" /> unit</label>
+            {(['other','large'] as RoomType[]).map(type=><UnitInput key={type} type={type} value={settings.room_width_units[type]} onCommit={n=>updateSettings(s=>{s.room_width_units[type]=n;})} onInvalid={()=>setMessage('Use a multiplier from 0.1 to 10. Small is 1 unit.')} />)}
           </div>
-          <div className="configuration-widths">{(['small','other','large'] as RoomType[]).map(type=><WidthInput key={type} type={type} value={settings.room_widths[type]} min={settings.room_width_min} max={settings.room_width_max} onCommit={n=>updateSettings(s=>{s.room_widths[type]=n;})} onInvalid={()=>setMessage(`Use a width from ${settings.room_width_min} to ${settings.room_width_max} pixels.`)} />)}</div>
-          <div aria-label="Room width preview" style={{display:'flex',gap:12,alignItems:'flex-end',marginTop:12}}>{(['small','other','large'] as RoomType[]).map(type=>{const w=settings.room_widths[type];const total=settings.room_widths.small+settings.room_widths.other+settings.room_widths.large;const scale=420/Math.max(total,1);const label=type==='other'?'Medium':type==='small'?'Small':'Large';return <div key={type} style={{textAlign:'center'}}><div style={{width:Math.max(28,Math.round(w*scale)),height:44,background:'#fff',border:'1px solid #141414',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,overflow:'hidden'}}>{w}</div><div style={{fontSize:12,marginTop:4}}>{label} {w}px</div></div>;})}</div>
-          <p>Preview: the three columns at their set widths, scaled to fit — the numbers are the real pixel widths.</p>
+          <div aria-label="Room width preview" style={{display:'flex',gap:12,alignItems:'flex-end',marginTop:12}}>{(['small','other','large'] as RoomType[]).map(type=>{const units=settings.room_width_units[type];const total=settings.room_width_units.small+settings.room_width_units.other+settings.room_width_units.large;const scale=420/Math.max(total,0.1);const label=type==='other'?'Medium':type==='small'?'Small':'Large';return <div key={type} style={{textAlign:'center'}}><div style={{width:Math.max(28,Math.round(units*scale)),height:44,background:'#fff',border:'1px solid #141414',display:'flex',alignItems:'center',justifyContent:'center',fontSize:12,overflow:'hidden'}}>{formatUnits(units)}</div><div style={{fontSize:12,marginTop:4}}>{label} {formatUnits(units)} {units===1?'unit':'units'}</div></div>;})}</div>
+          <p>Preview: the three room sizes at their relative unit widths.</p>
           <table><thead><tr><th>Order</th><th>Room</th><th>Alias</th><th>Timetarget Area Name</th><th>Type</th><th>Strong Border After</th><th>Operable wall</th><th>Combined room</th><th>Reorder</th><th>Remove</th></tr></thead><tbody>{configTableRows((doc.rooms.order as string[]).map(r=>r.trim()), mappingsForRows).map(row=>row.kind==='group'?groupRow(row.name):roomRow(row.name, row.index, row.kind==='child'?row.parent:undefined))}</tbody></table>
           <div style={{display:'flex',gap:8,marginTop:10}}><input aria-label="New room name" placeholder="New room name" value={newRoom} onChange={e=>setNewRoom(e.target.value)} /><button onClick={addRoom}>Add room</button></div>
           <div style={{display:'flex',gap:8,marginTop:10}}><input aria-label="New combined room name" placeholder="New combined room name" value={newCombinedRoom} onChange={e=>setNewCombinedRoom(e.target.value)} /><button onClick={addCombinedRoom}>Add combined room</button></div>

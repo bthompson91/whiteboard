@@ -19,7 +19,7 @@ import { addDays, eachDayOfInterval, format, parseISO } from 'date-fns';
 import type { Booking } from '../types';
 import type { MarkupItem } from '../types';
 import type { ParsedVenueConfig } from '../lib/venueConfig';
-import type { Salesperson } from '../lib/configuration';
+import { ROOM_UNIT_WIDTH_PX, type Salesperson } from '../lib/configuration';
 import { blocksFor, blockHasJobNumber, clock, strongBorders, operableWallAfter, timeFraction } from '../lib/blocks';
 import { pointFromAnchor } from '../lib/markupAnchor';
 import type { AnchorLayout } from '../lib/markupAnchor';
@@ -37,8 +37,7 @@ interface Props {
   markup: MarkupItem[];
   startDate: string;
   endDate: string;
-  roomBaseWidths?: number[];
-  roomWidthMin?: number;
+  roomWidthUnits?: number[];
   onClose: () => void;
 }
 
@@ -111,7 +110,7 @@ function fitFontSize(text: string, colWidth: number, baseSize = 13, minSize = 7)
   return Math.max(minSize, Math.floor(baseSize * available / w));
 }
 
-export default function PrintView({ venue, bookings, salespeople, roomBorders, operableWalls, randomEventColours = false, markup, startDate, endDate, roomBaseWidths, roomWidthMin = 125, onClose }: Props) {
+export default function PrintView({ venue, bookings, salespeople, roomBorders, operableWalls, randomEventColours = false, markup, startDate, endDate, roomWidthUnits, onClose }: Props) {
   const dates = useMemo(() => {
     try {
       // At most two weeks: the sheet is one landscape page tall, and a
@@ -151,8 +150,8 @@ export default function PrintView({ venue, bookings, salespeople, roomBorders, o
     return out;
   }, [blocks, startDate, endDate]);
 
-  // Print room widths: the board's base widths, capped so the natural
-  // proportions stay. A room with no bookings in the range is an empty
+  // Print room widths: the board's relative units at the standard unit
+  // width, capped so the natural proportions stay. A room with no bookings in the range is an empty
   // column, so it is shrunk to just the width its name needs at a
   // readable size — never narrower than a stub, never wider than its
   // natural width. The rooms are not scaled to one sheet: they flow
@@ -165,12 +164,12 @@ export default function PrintView({ venue, bookings, salespeople, roomBorders, o
       for (const r of (b.roomIds && b.roomIds.length ? b.roomIds : [b.roomId])) withContent.add(r);
     }
     return venue.rooms.map((room, i) => {
-      const natural = Math.max(ROOM_MIN, Math.min(ROOM_MAX, Math.max(roomWidthMin, roomBaseWidths?.[i] || 150)));
+      const natural = Math.max(ROOM_MIN, Math.min(ROOM_MAX, (roomWidthUnits?.[i] || 1.2) * ROOM_UNIT_WIDTH_PX));
       if (withContent.has(room.id)) return natural;
       const nameW = Math.ceil(textWidth(room.name, 10)) + 8;
       return Math.max(EMPTY_ROOM_MIN, Math.min(natural, nameW));
     });
-  }, [venue, bookings, roomBaseWidths, roomWidthMin, startDate, endDate]);
+  }, [venue, bookings, roomWidthUnits, startDate, endDate]);
 
   // The day height is the printable height shared across the dates,
   // so the whole range fits down every sheet. A short range gets

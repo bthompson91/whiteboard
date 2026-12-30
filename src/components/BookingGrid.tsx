@@ -2,7 +2,7 @@ import { CSSProperties, MutableRefObject, useCallback, useLayoutEffect, useMemo,
 import { addDays, eachDayOfInterval, format, parseISO } from 'date-fns';
 import { Booking, JobEntry } from '../types';
 import { ParsedVenueConfig } from '../lib/venueConfig';
-import { bookingColour, isNoAv, readableText, resolveSalesperson, Salesperson, UNAVAILABLE_SALESPERSON } from '../lib/configuration';
+import { bookingColour, isNoAv, readableText, resolveSalesperson, roomColumnWidths, Salesperson, UNAVAILABLE_SALESPERSON } from '../lib/configuration';
 import { Block, blocksFor, blockHasJobNumber, blockJobNumber, blockSegments, boardRoomOrder, clock, eventColour, fitFontSize, headerGroups, isBlockHidden, likeBookings, memberShortName, relatedBookings, blockCountForBookings, setBlockHidden, strongBorders, operableWallAfter, timeFraction } from '../lib/blocks';
 import { applyJobNumberEdits } from '../lib/reviewApply';
 import { findJobCandidates, jobSalesperson, salesPersonMatches, JobCandidate } from '../lib/jobsImport';
@@ -25,8 +25,11 @@ interface Props {
   selectedBookingId: string | null;
   onBookingsChange: (bookings: Booking[]) => void;
   onSelectedBookingChange: (bookingId: string | null) => void;
-  roomBaseWidths?: number[];
-  roomWidthMin?: number;
+  // Relative room widths in units: Small is 1, Medium and Large are
+  // multipliers of Small. Fit to width scales the unit itself so the
+  // columns exactly fill the board width instead of scrolling.
+  roomWidthUnits?: number[];
+  fitToWidth?: boolean;
   showHidden?: boolean;
   // Paint mode: the editor picks a salesperson in the top bar, then
   // clicks blocks to paint them in that salesperson's colour (with
@@ -145,7 +148,7 @@ function FitTitle({ text }: { text: string }) {
   }, [fit, text]);
   return <div ref={ref} className="booking-title" style={{ fontSize }}>{text}</div>;
 }
-export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomBaseWidths,roomWidthMin=125,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
+export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
   const root=useRef<HTMLDivElement>(null),header=useRef<HTMLDivElement>(null);
   const [size,setSize]=useState({day:100,availableWidth:0});
   const selected=bookings.find(booking=>booking.id===selectedBookingId)||null;
@@ -302,10 +305,8 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
     measure();const observer=new ResizeObserver(measure);observer.observe(parent);if(header.current)observer.observe(header.current);return()=>observer.disconnect();
   },[venue]);
   if(!venue||!displayVenue)return <div className="empty-state">Open Configuration to load a venue YAML file.</div>;
-  const baseWidths=displayVenue.rooms.map(r=>{const origIndex=venue.rooms.findIndex(o=>o.id===r.id);return Math.max(roomWidthMin,roomBaseWidths?.[origIndex]||150);});
-  const total=baseWidths.reduce((sum,width)=>sum+width,0);
-  const scale=Math.max(1,size.availableWidth/Math.max(1,total));
-  const widths=baseWidths.map(width=>width*scale);
+  const units=displayVenue.rooms.map(r=>{const origIndex=venue.rooms.findIndex(o=>o.id===r.id);return roomWidthUnits?.[origIndex]||1.2;});
+  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth);
   const blocks=blocksFor(bookings,displayVenue,salespeople,editingEnabled||showHidden,roomBorders,operableWalls,randomEventColours);
   const strongAfter=strongBorders(displayVenue.rooms.map(r=>r.id),roomBorders);
   const wallOperable=operableWallAfter(displayVenue.rooms.map(r=>r.id),operableWalls);

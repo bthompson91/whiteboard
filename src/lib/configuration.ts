@@ -51,7 +51,48 @@ export function bookingColour(booking: { colour?: string; salespersonId?: string
   if (booking.unavailable || isNoAv(booking.jobNumber)) return UNAVAILABLE_SALESPERSON.colour;
   return resolveSalesperson(salespeople, booking.salespersonId)?.colour ?? booking.colour;
 }
-export interface BoardSettings { room_types:Record<string,RoomType>; room_widths:Record<RoomType,number>; room_width_min:number; room_width_max:number; salespeople:Salesperson[]; room_borders:string[]; operable_walls:string[]; random_event_colours:boolean }
+export interface BoardSettings { room_types:Record<string,RoomType>; room_width_units:Record<RoomType,number>; salespeople:Salesperson[]; room_borders:string[]; operable_walls:string[]; random_event_colours:boolean }
+// Room widths are relative units, not pixels: Small is always 1 unit,
+// Medium and Large are multipliers of Small. The pixel size of one unit
+// is only a rendering choice: a standard width when the board is not
+// fitted, or whatever makes the total units fill the screen when it is.
+export const DEFAULT_ROOM_WIDTH_UNITS:Record<RoomType,number>={small:1,other:1.2,large:1.6};
+export const ROOM_UNIT_WIDTH_PX=125;
+const LEGACY_ROOM_WIDTHS:Record<RoomType,number>={small:125,other:150,large:200};
+const validUnit=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v)&&v>0;
+const roundUnit=(n:number):number=>Math.round(n*10000)/10000;
+export function roomWidthUnits(w:any):Record<RoomType,number> {
+  if(w&&typeof w==='object'&&!Array.isArray(w)&&w.room_width_units&&typeof w.room_width_units==='object'&&!Array.isArray(w.room_width_units)){
+    const units=w.room_width_units;
+    const small=validUnit(units.small)?units.small:1;
+    return {
+      small:1,
+      other:validUnit(units.other)?roundUnit(units.other/small):DEFAULT_ROOM_WIDTH_UNITS.other,
+      large:validUnit(units.large)?roundUnit(units.large/small):DEFAULT_ROOM_WIDTH_UNITS.large
+    };
+  }
+  // Legacy configs stored pixel widths. Keep their proportions by
+  // dividing Medium and Large by the old Small width.
+  const legacy={...LEGACY_ROOM_WIDTHS,...(w?.room_widths||{})};
+  const small=validUnit(legacy.small)?legacy.small:LEGACY_ROOM_WIDTHS.small;
+  return {
+    small:1,
+    other:validUnit(legacy.other)?roundUnit(legacy.other/small):DEFAULT_ROOM_WIDTH_UNITS.other,
+    large:validUnit(legacy.large)?roundUnit(legacy.large/small):DEFAULT_ROOM_WIDTH_UNITS.large
+  };
+}
+export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth:boolean):number[] {
+  const safe=units.map(unit=>validUnit(unit)?unit:DEFAULT_ROOM_WIDTH_UNITS.other);
+  if(!safe.length)return [];
+  const total=safe.reduce((sum,unit)=>sum+unit,0);
+  const fitted=availableWidth>0?availableWidth/total:ROOM_UNIT_WIDTH_PX;
+  // Fit to width scales the unit down as well as up, so the columns
+  // exactly fill the available width. Without it, one unit keeps its
+  // standard width and the board scrolls sideways if it needs to;
+  // spare width is still shared out proportionally.
+  const unitWidth=fitToWidth?fitted:Math.max(ROOM_UNIT_WIDTH_PX,fitted);
+  return safe.map(unit=>unit*unitWidth);
+}
 export type ConfigDocument = Record<string, any>;
 const object = (v:any):boolean => !!v && typeof v === 'object' && !Array.isArray(v);
 const strings = (v:any):boolean => Array.isArray(v) && v.every(x=>typeof x==='string');
@@ -95,11 +136,14 @@ export function readConfiguration(text:string, strict=true):ConfigDocument {
   if(d.whiteboard!==undefined&&!object(d.whiteboard))throw new Error('whiteboard must be a mapping.');
   const w=d.whiteboard||{};
   if(w.room_types!==undefined&&(!object(w.room_types)||!Object.values(w.room_types).every(t=>['large','small','other'].includes(String(t)))))throw new Error('Room types must be large, small or other.');
-  if(w.room_widths!==undefined&&!object(w.room_widths))throw new Error('Room widths must be a mapping.');
+  if(w.room_width_units!==undefined&&!object(w.room_width_units))throw new Error('Room width units must be a mapping.');
+  for(const t of ['large','small','other']){const n=w.room_width_units?.[t];if(n!==undefined&&(typeof n!=='number'||!Number.isFinite(n)||n<0.1||n>10))throw new Error('Room width units must be numbers from 0.1 to 10. Small is 1 unit; Medium and Large are multipliers of Small.');}
   if(w.random_event_colours!==undefined&&typeof w.random_event_colours!=='boolean')throw new Error('Random event colours must be true or false.');
-  // The width limits are settable, not hard-coded: a venue can have a
-  // room narrower than 125px or wider than 600px. The limits themselves
-  // live in the same whiteboard section, defaulting to 125 and 600.
+  // Legacy pixel widths are still read so an old YAML keeps its room
+  // proportions; boardSettings converts them to units and the next save
+  // writes units instead. Their old settable limits are validated here
+  // only so a corrupt legacy value is caught rather than converted.
+  if(w.room_widths!==undefined&&!object(w.room_widths))throw new Error('Room widths must be a mapping.');
   const widthMin=typeof w.room_width_min==='number'?w.room_width_min:125;
   const widthMax=typeof w.room_width_max==='number'?w.room_width_max:600;
   if(w.room_width_min!==undefined&&(typeof w.room_width_min!=='number'||!Number.isFinite(w.room_width_min)||w.room_width_min<1||w.room_width_min>2000))throw new Error('The minimum room width must be a number from 1 to 2000 pixels.');
@@ -171,7 +215,7 @@ export function boardSettings(d:ConfigDocument):BoardSettings {
     }
     operable_walls=[...derived].sort((a,b)=>a-b).map(i=>order[i]);
   }
-  return {room_types,room_widths:{large:200,small:125,other:150,...(w.room_widths||{})},room_width_min:typeof w.room_width_min==='number'?w.room_width_min:125,room_width_max:typeof w.room_width_max==='number'?w.room_width_max:600,salespeople:(w.salespeople||[]).map((p:Salesperson)=>({...p})),room_borders:[...(w.room_borders||[])],operable_walls,random_event_colours:w.random_event_colours===true};
+  return {room_types,room_width_units:roomWidthUnits(w),salespeople:(w.salespeople||[]).map((p:Salesperson)=>({...p})),room_borders:[...(w.room_borders||[])],operable_walls,random_event_colours:w.random_event_colours===true};
 }
 export function writeConfiguration(d:ConfigDocument):string { return yaml.dump(d,{noRefs:true,lineWidth:120,sortKeys:false}); }
 // Tidy a configuration document before saving: trim stray whitespace
@@ -222,6 +266,12 @@ export function normalizeConfigDoc(d:ConfigDocument):ConfigDocument {
   }
   if (Array.isArray(d.timeline_items)) d.timeline_items = trimList(d.timeline_items);
   if (object(d.whiteboard)) {
+    // Room widths are units now. Convert any legacy pixel widths to
+    // Small-relative multipliers and drop the pixel keys on save.
+    d.whiteboard.room_width_units=roomWidthUnits(d.whiteboard);
+    delete d.whiteboard.room_widths;
+    delete d.whiteboard.room_width_min;
+    delete d.whiteboard.room_width_max;
     // room_groups was replaced by a plain list of rooms to put a strong
     // border after; drop the dead key when the configuration is next saved.
     if ('room_groups' in d.whiteboard) delete d.whiteboard.room_groups;
@@ -271,4 +321,4 @@ export function renameRoomInConfig(d: ConfigDocument, oldName: string, nextName:
   }
   return true;
 }
-export const starterConfiguration=writeConfiguration({site:{name:'New venue'},fields:{booking_name:'Booking: Booking Post As',activity_name:'Booking Event: Name',event_date:'Start Date',start_time:'Start Time 24 Hour',end_time:'End Time 24 Hour',room_name:'Function Room',booking_status:'Booking: Status'},display:{primary_label:'booking_name',secondary_label:'activity_name',allowed_statuses:['Definite']},rooms:{order:['Room 1'],exclude:[],room_aliases:{},room_mappings:{}},timeline_items:['Setup','Teardown'],whiteboard:{room_types:{'Room 1':'other'},room_widths:{large:200,small:125,other:150},salespeople:[],room_borders:[],operable_walls:[]}});
+export const starterConfiguration=writeConfiguration({site:{name:'New venue'},fields:{booking_name:'Booking: Booking Post As',activity_name:'Booking Event: Name',event_date:'Start Date',start_time:'Start Time 24 Hour',end_time:'End Time 24 Hour',room_name:'Function Room',booking_status:'Booking: Status'},display:{primary_label:'booking_name',secondary_label:'activity_name',allowed_statuses:['Definite']},rooms:{order:['Room 1'],exclude:[],room_aliases:{},room_mappings:{}},timeline_items:['Setup','Teardown'],whiteboard:{room_types:{'Room 1':'other'},room_width_units:{small:1,other:1.2,large:1.6},salespeople:[],room_borders:[],operable_walls:[]}});

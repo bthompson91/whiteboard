@@ -33,6 +33,7 @@ export const REVISION_BASE = 'whiteboard-board-revision';
 export const PREVIOUS_IMPORT_BASE = 'whiteboard-previous-import';
 export const ROLE_BASE = 'whiteboard-role';
 export const EDITOR_SESSION_BASE = 'whiteboard-editor-session';
+export const FIT_TO_WIDTH_BASE = 'whiteboard-fit-to-width';
 
 export const venueKey = (base: string, id: VenueId): string => `${base}:${id}`;
 
@@ -43,6 +44,7 @@ export const revisionKey = (id: VenueId): string => venueKey(REVISION_BASE, id);
 export const previousImportKey = (id: VenueId): string => venueKey(PREVIOUS_IMPORT_BASE, id);
 export const roleKey = (id: VenueId): string => venueKey(ROLE_BASE, id);
 export const editorSessionKey = (id: VenueId): string => venueKey(EDITOR_SESSION_BASE, id);
+export const fitToWidthKey = (id: VenueId): string => venueKey(FIT_TO_WIDTH_BASE, id);
 
 // Global (per user / per machine, not per venue).
 export const DISPLAY_NAME_KEY = 'whiteboard-display-name';
@@ -51,7 +53,7 @@ export const WELCOME_DISMISSED_KEY = 'whiteboard-welcome-dismissed';
 // All per-venue localStorage bases, for clearing one venue on removal.
 export const VENUE_KEY_BASES = [
   VENUE_YAML_BASE, BOARD_CACHE_BASE, MARKUP_BASE, REVISION_BASE,
-  PREVIOUS_IMPORT_BASE, ROLE_BASE, EDITOR_SESSION_BASE
+  PREVIOUS_IMPORT_BASE, ROLE_BASE, EDITOR_SESSION_BASE, FIT_TO_WIDTH_BASE
 ] as const;
 
 // Linked-file handle keys in IndexedDB, namespaced per venue.
