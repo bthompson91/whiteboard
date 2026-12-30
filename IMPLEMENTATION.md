@@ -122,6 +122,14 @@ Sections, all editable on the Configuration page (see below):
   - `operable_walls`: room names after which the wall to the next room is
     operable — see "Operable walls" under Board layout. Empty by default,
     so cross-room merging is off until configured.
+  - `screen_breaks`: room names after which Fit to width starts a new
+    section. Sections get equal shares of the room-column area (one break
+    halves it, two breaks make thirds), and each section scales its own
+    unit while keeping Small/Medium/Large ratios inside the section. The
+    date column sits before the first section. A 6px divider marks each
+    break on the board; Configuration's "Screen break after" tick box
+    inserts or removes one. With Fit to width off, each section keeps the
+    standard unit floor and spare width is shared by section.
 
 `starterConfiguration` in `configuration.ts` is the blank-venue template used
 when no YAML is loaded.

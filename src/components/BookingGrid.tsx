@@ -22,6 +22,8 @@ interface Props {
   // be opened. Merging across rooms is only allowed over an operable
   // wall, so this list is what decides which rooms can combine.
   operableWalls: string[];
+  // Rooms after which fit-to-width starts a new equal-width section.
+  screenBreaks?: string[];
   editingEnabled: boolean;
   selectedBookingId: string | null;
   onBookingsChange: (bookings: Booking[]) => void;
@@ -74,18 +76,19 @@ function firstTime(fact:string){return fact.match(/\d{2}:\d{2}/)?.[0]??fact;}
 // overlapping blocks: each block takes 1/laneCount of the width, in
 // its lane. A block on its own fills the full width (left 0, right 0,
 // or 3px where it meets a strong border, so the border stays visible).
-function laneInsets(block: Block, strongAfter: boolean[]): { left: number | string; right: number | string } {
+function laneInsets(block: Block, strongAfter: boolean[], screenBreakAfter: boolean[] = []): { left: number | string; right: number | string } {
   const laneCount = block.laneCount ?? 1;
   const lane = block.lane ?? 0;
   const lastRoom = block.rooms[block.rooms.length - 1];
-  if (laneCount <= 1) return { left: 0, right: strongAfter[lastRoom] ? 3 : 0 };
+  const edgeInset = screenBreakAfter[lastRoom] ? 6 : strongAfter[lastRoom] ? 3 : 0;
+  if (laneCount <= 1) return { left: 0, right: edgeInset };
   const left = `${(lane / laneCount) * 100}%`;
   const right = lane === laneCount - 1
-    ? (strongAfter[lastRoom] ? 3 : 0)
+    ? edgeInset
     : `${((laneCount - 1 - lane) / laneCount) * 100}%`;
   return { left, right };
 }
-export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
+export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,screenBreaks=[],editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
   const root=useRef<HTMLDivElement>(null),header=useRef<HTMLDivElement>(null);
   const [size,setSize]=useState({day:100,availableWidth:0});
   // Text is fitted from canvas measurements. If the board font arrives
@@ -254,7 +257,9 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
   },[venue]);
   if(!venue||!displayVenue)return <div className="empty-state">Open Configuration to load a venue YAML file.</div>;
   const units=displayVenue.rooms.map(r=>{const origIndex=venue.rooms.findIndex(o=>o.id===r.id);return roomWidthUnits?.[origIndex]||1.2;});
-  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth);
+  const screenBreakAfter=strongBorders(displayVenue.rooms.map(r=>r.id),screenBreaks);
+  const screenBreakIndices=screenBreakAfter.flatMap((on,i)=>on?[i]:[]);
+  const widths=roomColumnWidths(units,size.availableWidth,fitToWidth,screenBreakIndices);
   const blocks=blocksFor(bookings,displayVenue,salespeople,editingEnabled||showHidden,roomBorders,operableWalls,randomEventColours);
   const strongAfter=strongBorders(displayVenue.rooms.map(r=>r.id),roomBorders);
   const wallOperable=operableWallAfter(displayVenue.rooms.map(r=>r.id),operableWalls);
@@ -373,11 +378,11 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
     scrollToToday(false);
   },[dates[0],dates[dates.length-1],today]);
   return <div className="booking-grid" ref={root} style={style}>
-    <div className="grid-header" ref={header} style={{gridTemplateColumns:columns,gridTemplateRows:'auto auto'}}><div className="corner group-edge" style={{gridRow:'1 / 3',gridColumn:1,fontSize:cornerFontSize}}>Date / time</div>{headerLayout.groups.map((g,gi)=><div className={`room-header room-header-group${strongAfter[g.end]?' group-edge':''}`} key={`group-${g.name}`} data-group={g.name} style={{gridRow:1,gridColumn:`${g.start+2} / ${g.end+3}`,fontSize:groupFontSizes[gi]}}>{g.name}</div>)}{displayVenue.rooms.map((r,i)=>{const gi=headerLayout.memberOf[i];if(gi===null)return <div className={`room-header${strongAfter[i]?' group-edge':''}`} key={r.id} data-room={r.id} style={{gridRow:'1 / 3',gridColumn:i+2,fontSize:roomFontSizes[i]}}>{r.name}</div>;return <div className={`room-header room-header-member${strongAfter[i]?' group-edge':''}`} key={r.id} data-room={r.id} style={{gridRow:2,gridColumn:i+2,fontSize:memberFontSizes[i]}}>{memberShortName(headerLayout.groups[gi].name,r.name)}</div>;})}</div>
+    <div className="grid-header" ref={header} style={{gridTemplateColumns:columns,gridTemplateRows:'auto auto'}}><div className="corner group-edge" style={{gridRow:'1 / 3',gridColumn:1,fontSize:cornerFontSize}}>Date / time</div>{headerLayout.groups.map((g,gi)=><div className={`room-header room-header-group${strongAfter[g.end]?' group-edge':''}${screenBreakAfter[g.end]?' screen-break-after':''}`} key={`group-${g.name}`} data-group={g.name} style={{gridRow:1,gridColumn:`${g.start+2} / ${g.end+3}`,fontSize:groupFontSizes[gi]}}>{g.name}</div>)}{displayVenue.rooms.map((r,i)=>{const gi=headerLayout.memberOf[i];if(gi===null)return <div className={`room-header${strongAfter[i]?' group-edge':''}${screenBreakAfter[i]?' screen-break-after':''}`} key={r.id} data-room={r.id} style={{gridRow:'1 / 3',gridColumn:i+2,fontSize:roomFontSizes[i]}}>{r.name}</div>;return <div className={`room-header room-header-member${strongAfter[i]?' group-edge':''}${screenBreakAfter[i]?' screen-break-after':''}`} key={r.id} data-room={r.id} style={{gridRow:2,gridColumn:i+2,fontSize:memberFontSizes[i]}}>{memberShortName(headerLayout.groups[gi].name,r.name)}</div>;})}</div>
     {!dates.length&&<div className="empty-state">Load a booking file to display bookings.</div>}
     {dates.map((date,dateIndex)=><div className={`grid-row${date===today?' today':''}`} key={date} data-date={date} style={{gridTemplateColumns:columns}}>
       <div className={`date-cell ${dayKind(date, today)} group-edge day-edge`}><div className="date-label" style={{fontSize:dateFontSizesValue[dateIndex]}}>{format(parseISO(date),'EEE dd MMM')}</div></div>
-      {displayVenue.rooms.map((r,i)=><div className={`room-cell${strongAfter[i]?' group-edge':''} day-edge`} key={r.id}/>)}
+      {displayVenue.rooms.map((r,i)=><div className={`room-cell${strongAfter[i]?' group-edge':''}${screenBreakAfter[i]?' screen-break-after':''} day-edge`} key={r.id}/>)}
       {segments.filter(s=>s.date===date).map(({block:b,start,end,continuation})=>{
         // Every piece of text in the block is fitted to the block
         // itself, with no minimum font size and no height threshold
@@ -388,12 +393,12 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
         const areaWidth=b.rooms.reduce((sum,i)=>sum+(widths[i]||0),0);
         const laneCount=b.laneCount??1;
         const lane=b.lane??0;
-        const blockWidth=Math.max(0,areaWidth/laneCount-((lane===laneCount-1&&strongAfter[b.rooms[b.rooms.length-1]])?3:0));
+        const blockWidth=Math.max(0,areaWidth/laneCount-((lane===laneCount-1)?(screenBreakAfter[b.rooms[b.rooms.length-1]]?6:strongAfter[b.rooms[b.rooms.length-1]]?3:0):0));
         const factLines=[...b.facts.filter(t=>/setup/i.test(t)).map(firstTime),clock(b.mainStart).slice(0,5),clock(b.mainEnd).slice(0,5),...b.facts.filter(t=>!/setup/i.test(t)).map(firstTime)];
         const titleText=[b.title,[b.initials,b.jobNumber].filter(Boolean).join(' ')].filter(Boolean).join(' | ') + (b.hidden ? ' — hidden' : '');
         const textLayout=blockTextLayoutForText(blockWidth,height,factLines,titleText,15,64);
         const continuedFontSize=continuation?Math.min(8,Math.max(0,height-3)/1.2,Math.max(0,blockWidth-3)/(textWidthPerPx('continued',400)+0.25)):0;
-        return <div key={JSON.stringify([b.date,b.title,b.rooms,b.ids])} className={`booking-block ${editingEnabled?'editable':'locked'}${selectedBookingId&&b.ids.includes(selectedBookingId)?' selected':''}${paintMode?' painting':''}`} style={{gridColumn:`${b.rooms[0]+2} / ${b.rooms[b.rooms.length-1]+3}`,gridRow:1,gridTemplateColumns:`${textLayout.factsWidth}px minmax(0,1fr)`,...laneInsets(b,strongAfter),top:timeFraction(start)*size.day,height,backgroundColor:b.unavailable?'#9aa0a6':(blockHasJobNumber(b)?(b.colour||'var(--paper)'):'white'),opacity:filterSalespersonId?(b.salespersonId===filterSalespersonId&&b.date>=yesterday?(b.hidden?0.45:undefined):0.25):(b.hidden?0.45:undefined),borderStyle:b.hidden?'dashed':undefined,zIndex:draft&&b.ids.includes(draft.id)?3001:undefined,cursor:paintMode?'copy':undefined}} title={[b.title,`${b.date} ${clock(b.mainStart)}–${clock(b.mainEnd)}`,...b.facts].join('\n')} onClick={()=>{
+        return <div key={JSON.stringify([b.date,b.title,b.rooms,b.ids])} className={`booking-block ${editingEnabled?'editable':'locked'}${selectedBookingId&&b.ids.includes(selectedBookingId)?' selected':''}${paintMode?' painting':''}`} style={{gridColumn:`${b.rooms[0]+2} / ${b.rooms[b.rooms.length-1]+3}`,gridRow:1,gridTemplateColumns:`${textLayout.factsWidth}px minmax(0,1fr)`,...laneInsets(b,strongAfter,screenBreakAfter),top:timeFraction(start)*size.day,height,backgroundColor:b.unavailable?'#9aa0a6':(blockHasJobNumber(b)?(b.colour||'var(--paper)'):'white'),opacity:filterSalespersonId?(b.salespersonId===filterSalespersonId&&b.date>=yesterday?(b.hidden?0.45:undefined):0.25):(b.hidden?0.45:undefined),borderStyle:b.hidden?'dashed':undefined,zIndex:draft&&b.ids.includes(draft.id)?3001:undefined,cursor:paintMode?'copy':undefined}} title={[b.title,`${b.date} ${clock(b.mainStart)}–${clock(b.mainEnd)}`,...b.facts].join('\n')} onClick={()=>{
           if(draft)return;
           // Paint mode: a click paints the block instead of opening it.
           // It works in editor role even while the board is locked, so

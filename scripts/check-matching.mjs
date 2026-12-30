@@ -323,6 +323,18 @@ try {
   check('without fit the unit keeps its standard width', unfitted[0] === 125 && unfitted[1] === 156.25 && unfitted[2] === 312.5, JSON.stringify(unfitted));
   const expanded = roomColumnWidths([1, 1.25, 2.5], 950, false);
   check('without fit spare width still expands proportionally', expanded[0] === 200 && expanded[1] === 250 && expanded[2] === 500, JSON.stringify(expanded));
+  // Screen breaks split fit-to-width into equal sections: one break
+  // halves the room area, two breaks make thirds. Unit ratios hold
+  // inside each section, but each section scales independently.
+  const oneBreak = roomColumnWidths([1, 1, 2], 900, true, [0]);
+  check('one screen break fits each side to half the room area', JSON.stringify(oneBreak) === JSON.stringify([450, 150, 300]), JSON.stringify(oneBreak));
+  const twoBreaks = roomColumnWidths([1, 2, 1], 900, true, [0, 1]);
+  check('two screen breaks fit each section to a third', JSON.stringify(twoBreaks) === JSON.stringify([300, 300, 300]), JSON.stringify(twoBreaks));
+  const ratioBreak = roomColumnWidths([1, 2, 1], 800, true, [1]);
+  check('screen break sections keep unit ratios inside the section', Math.abs(ratioBreak[0] - 400 / 3) < 1e-9 && Math.abs(ratioBreak[1] - 800 / 3) < 1e-9 && ratioBreak[2] === 400, JSON.stringify(ratioBreak));
+  check('duplicate, last-room and invalid screen breaks are ignored', JSON.stringify(roomColumnWidths([1, 1], 400, true, [0, 0, 1, -1, 1.5])) === JSON.stringify([200, 200]));
+  check('without fit screen break sections keep the standard unit floor', JSON.stringify(roomColumnWidths([1, 1], 100, false, [0])) === JSON.stringify([125, 125]));
+  check('without fit spare width is shared by screen break section', JSON.stringify(roomColumnWidths([1, 2], 400, false, [0])) === JSON.stringify([200, 250]));
 
   // --- Markup rides in the shared board file, so it shows on every device ---
   // Markup used to live only in each browser's local storage, so a note
@@ -854,6 +866,9 @@ try {
   check('a manual merge does not cross a fixed wall', blocks.length === 2, JSON.stringify(blocks));
   check('operable walls are read from the YAML whiteboard section', JSON.stringify(boardSettings({ whiteboard: { operable_walls: ['Palladium A', 'River Room 1'] } }).operable_walls) === JSON.stringify(['Palladium A', 'River Room 1']));
   check('operable walls default to none', boardSettings({ whiteboard: {} }).operable_walls.length === 0);
+  check('screen breaks are read, trimmed and de-duplicated', JSON.stringify(boardSettings({ whiteboard: { screen_breaks: [' Palladium C3 ', 'Palladium C3', 'River Room 3'] } }).screen_breaks) === JSON.stringify(['Palladium C3', 'River Room 3']));
+  check('screen breaks default to none', boardSettings({ whiteboard: {} }).screen_breaks.length === 0);
+  check('a non-list screen breaks value is rejected', (() => { try { readConfiguration(`rooms:\n  order: [Room 1]\nwhiteboard:\n  screen_breaks: Room 1\n`, false); return false; } catch (e) { return String(e.message || e).includes('Screen breaks must be a list'); } })());
   // When no walls are set at all, the walls between the rooms of each
   // combined room are operable — a combination only exists because
   // those rooms can be opened into one space. An explicit list, even
@@ -878,7 +893,7 @@ try {
   check('normalizeConfigDoc trims TimeTarget area names', (() => { const d = normalizeConfigDoc({ rooms: { order: ['Room 1'], timetarget_areas: { ' Room 1 ': ' Area A ', 'Room 2': '  ' } } }); return d.rooms.timetarget_areas['Room 1'] === 'Area A' && !('Room 2' in d.rooms.timetarget_areas); })());
   // Renaming a room renames it everywhere the config references it.
   check('a room rename moves every config reference', (() => {
-    const d = { rooms: { order: ['Room 1', 'Room 2'], exclude: ['Room 1'], room_aliases: { 'Room 1': ['R1'] }, timetarget_areas: { 'Room 1': 'Area A' }, room_mappings: { Combined: ['Room 1', 'Room 2'], 'Room 1': ['Room 2'] } }, whiteboard: { room_types: { 'Room 1': 'large' }, room_borders: ['Room 1'], operable_walls: ['Room 1'] } };
+    const d = { rooms: { order: ['Room 1', 'Room 2'], exclude: ['Room 1'], room_aliases: { 'Room 1': ['R1'] }, timetarget_areas: { 'Room 1': 'Area A' }, room_mappings: { Combined: ['Room 1', 'Room 2'], 'Room 1': ['Room 2'] } }, whiteboard: { room_types: { 'Room 1': 'large' }, room_borders: ['Room 1'], operable_walls: ['Room 1'], screen_breaks: ['Room 1'] } };
     if (!renameRoomInConfig(d, 'Room 1', 'Room One')) return false;
     return JSON.stringify(d.rooms.order) === JSON.stringify(['Room One', 'Room 2'])
       && JSON.stringify(d.rooms.exclude) === JSON.stringify(['Room One'])
@@ -887,7 +902,8 @@ try {
       && JSON.stringify(d.rooms.room_mappings) === JSON.stringify({ Combined: ['Room One', 'Room 2'], 'Room One': ['Room 2'] })
       && JSON.stringify(d.whiteboard.room_types) === JSON.stringify({ 'Room One': 'large' })
       && JSON.stringify(d.whiteboard.room_borders) === JSON.stringify(['Room One'])
-      && JSON.stringify(d.whiteboard.operable_walls) === JSON.stringify(['Room One']);
+      && JSON.stringify(d.whiteboard.operable_walls) === JSON.stringify(['Room One'])
+      && JSON.stringify(d.whiteboard.screen_breaks) === JSON.stringify(['Room One']);
   })());
   check('a room rename to an existing name is refused', !renameRoomInConfig({ rooms: { order: ['Room 1', 'Room 2'] } }, 'Room 1', 'Room 2'));
   check('a room rename to a blank name is refused', !renameRoomInConfig({ rooms: { order: ['Room 1'] } }, 'Room 1', '   '));

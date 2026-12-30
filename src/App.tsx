@@ -1336,6 +1336,7 @@ export default function App() {
           salespeople={settings?.salespeople || []}
           roomBorders={settings?.room_borders || []}
           operableWalls={settings?.operable_walls || []}
+          screenBreaks={settings?.screen_breaks || []}
           editingEnabled={editingEnabled && role !== 'viewer'}
           showHidden={showHidden}
           paintMode={paintMode && role !== 'viewer'}

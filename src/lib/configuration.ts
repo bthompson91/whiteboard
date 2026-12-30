@@ -51,7 +51,7 @@ export function bookingColour(booking: { colour?: string; salespersonId?: string
   if (booking.unavailable || isNoAv(booking.jobNumber)) return UNAVAILABLE_SALESPERSON.colour;
   return resolveSalesperson(salespeople, booking.salespersonId)?.colour ?? booking.colour;
 }
-export interface BoardSettings { room_types:Record<string,RoomType>; room_width_units:Record<RoomType,number>; salespeople:Salesperson[]; room_borders:string[]; operable_walls:string[]; random_event_colours:boolean }
+export interface BoardSettings { room_types:Record<string,RoomType>; room_width_units:Record<RoomType,number>; salespeople:Salesperson[]; room_borders:string[]; operable_walls:string[]; screen_breaks:string[]; random_event_colours:boolean }
 // Room widths are relative units, not pixels: Small is always 1 unit,
 // Medium and Large are multipliers of Small. The pixel size of one unit
 // is only a rendering choice: a standard width when the board is not
@@ -81,17 +81,32 @@ export function roomWidthUnits(w:any):Record<RoomType,number> {
     large:validUnit(legacy.large)?roundUnit(legacy.large/small):DEFAULT_ROOM_WIDTH_UNITS.large
   };
 }
-export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth:boolean):number[] {
+export function roomColumnWidths(units:number[],availableWidth:number,fitToWidth:boolean,screenBreakAfter:number[]=[]):number[] {
   const safe=units.map(unit=>validUnit(unit)?unit:DEFAULT_ROOM_WIDTH_UNITS.other);
   if(!safe.length)return [];
-  const total=safe.reduce((sum,unit)=>sum+unit,0);
-  const fitted=availableWidth>0?availableWidth/total:ROOM_UNIT_WIDTH_PX;
-  // Fit to width scales the unit down as well as up, so the columns
-  // exactly fill the available width. Without it, one unit keeps its
-  // standard width and the board scrolls sideways if it needs to;
-  // spare width is still shared out proportionally.
-  const unitWidth=fitToWidth?fitted:Math.max(ROOM_UNIT_WIDTH_PX,fitted);
-  return safe.map(unit=>unit*unitWidth);
+  // A screen break splits the rooms into sections. Each section gets
+  // an equal share of the room-column width: one break halves it, two
+  // breaks make thirds, and so on. Inside a section, Small/Medium/
+  // Large keep their unit ratios, but each section has its own unit
+  // size, so a section with fewer units renders its rooms wider.
+  const breaks=[...new Set(screenBreakAfter.filter(i=>Number.isInteger(i)&&i>=0&&i<safe.length-1))].sort((a,b)=>a-b);
+  const sections:number[][]=[];
+  let start=0;
+  for(const end of [...breaks,safe.length-1]){
+    sections.push(safe.slice(start,end+1));
+    start=end+1;
+  }
+  const sectionShare=availableWidth>0?availableWidth/sections.length:0;
+  return sections.flatMap(section=>{
+    const total=section.reduce((sum,unit)=>sum+unit,0);
+    const fitted=sectionShare>0?sectionShare/total:ROOM_UNIT_WIDTH_PX;
+    // Fit to width scales the unit down as well as up, so every
+    // section exactly fills its equal share. Without it, one unit
+    // keeps its standard width and the board scrolls sideways if it
+    // needs to; spare width is still shared out by section.
+    const unitWidth=fitToWidth?fitted:Math.max(ROOM_UNIT_WIDTH_PX,fitted);
+    return section.map(unit=>unit*unitWidth);
+  });
 }
 export type ConfigDocument = Record<string, any>;
 const object = (v:any):boolean => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -165,6 +180,11 @@ export function readConfiguration(text:string, strict=true):ConfigDocument {
   if(w.operable_walls!==undefined){
     if(!Array.isArray(w.operable_walls)||!w.operable_walls.every((r:unknown)=>typeof r==='string'))throw new Error('Operable walls must be a list of room names.');
   }
+  // Screen breaks: the rooms after which fit-to-width starts a new
+  // equal-width section. Stored as room names, mirroring room_borders.
+  if(w.screen_breaks!==undefined){
+    if(!Array.isArray(w.screen_breaks)||!w.screen_breaks.every((r:unknown)=>typeof r==='string'))throw new Error('Screen breaks must be a list of room names.');
+  }
   parseVenueConfig(text);
   return d;
 }
@@ -215,7 +235,7 @@ export function boardSettings(d:ConfigDocument):BoardSettings {
     }
     operable_walls=[...derived].sort((a,b)=>a-b).map(i=>order[i]);
   }
-  return {room_types,room_width_units:roomWidthUnits(w),salespeople:(w.salespeople||[]).map((p:Salesperson)=>({...p})),room_borders:[...(w.room_borders||[])],operable_walls,random_event_colours:w.random_event_colours===true};
+  return {room_types,room_width_units:roomWidthUnits(w),salespeople:(w.salespeople||[]).map((p:Salesperson)=>({...p})),room_borders:[...(w.room_borders||[])],operable_walls,screen_breaks:[...new Set(((w.screen_breaks||[]) as unknown[]).map(r=>typeof r==='string'?r.trim():'').filter(r=>!!r))],random_event_colours:w.random_event_colours===true};
 }
 export function writeConfiguration(d:ConfigDocument):string { return yaml.dump(d,{noRefs:true,lineWidth:120,sortKeys:false}); }
 // Tidy a configuration document before saving: trim stray whitespace
@@ -277,6 +297,7 @@ export function normalizeConfigDoc(d:ConfigDocument):ConfigDocument {
     if ('room_groups' in d.whiteboard) delete d.whiteboard.room_groups;
     if (Array.isArray(d.whiteboard.room_borders)) d.whiteboard.room_borders = trimList(d.whiteboard.room_borders);
     if (Array.isArray(d.whiteboard.operable_walls)) d.whiteboard.operable_walls = trimList(d.whiteboard.operable_walls);
+    if (Array.isArray(d.whiteboard.screen_breaks)) d.whiteboard.screen_breaks = [...new Set(trimList(d.whiteboard.screen_breaks) as string[])];
   }
   if (object(d.display) && Array.isArray(d.display.allowed_statuses)) d.display.allowed_statuses = trimList(d.display.allowed_statuses);
   return d;
@@ -318,7 +339,8 @@ export function renameRoomInConfig(d: ConfigDocument, oldName: string, nextName:
     if (object(d.whiteboard.room_types)) d.whiteboard.room_types = renameKey(d.whiteboard.room_types);
     if (Array.isArray(d.whiteboard.room_borders)) d.whiteboard.room_borders = renameList(d.whiteboard.room_borders);
     if (Array.isArray(d.whiteboard.operable_walls)) d.whiteboard.operable_walls = renameList(d.whiteboard.operable_walls);
+    if (Array.isArray(d.whiteboard.screen_breaks)) d.whiteboard.screen_breaks = renameList(d.whiteboard.screen_breaks);
   }
   return true;
 }
-export const starterConfiguration=writeConfiguration({site:{name:'New venue'},fields:{booking_name:'Booking: Booking Post As',activity_name:'Booking Event: Name',event_date:'Start Date',start_time:'Start Time 24 Hour',end_time:'End Time 24 Hour',room_name:'Function Room',booking_status:'Booking: Status'},display:{primary_label:'booking_name',secondary_label:'activity_name',allowed_statuses:['Definite']},rooms:{order:['Room 1'],exclude:[],room_aliases:{},room_mappings:{}},timeline_items:['Setup','Teardown'],whiteboard:{room_types:{'Room 1':'other'},room_width_units:{small:1,other:1.2,large:1.6},salespeople:[],room_borders:[],operable_walls:[]}});
+export const starterConfiguration=writeConfiguration({site:{name:'New venue'},fields:{booking_name:'Booking: Booking Post As',activity_name:'Booking Event: Name',event_date:'Start Date',start_time:'Start Time 24 Hour',end_time:'End Time 24 Hour',room_name:'Function Room',booking_status:'Booking: Status'},display:{primary_label:'booking_name',secondary_label:'activity_name',allowed_statuses:['Definite']},rooms:{order:['Room 1'],exclude:[],room_aliases:{},room_mappings:{}},timeline_items:['Setup','Teardown'],whiteboard:{room_types:{'Room 1':'other'},room_width_units:{small:1,other:1.2,large:1.6},salespeople:[],room_borders:[],operable_walls:[],screen_breaks:[]}});

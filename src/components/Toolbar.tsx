@@ -123,7 +123,7 @@ export default function Toolbar({
         {saving ? 'Refreshing…' : '🔄 Refresh'}
       </button>
       <button onClick={onToday} title="Snap to today">📅 Today</button>
-      <button className={fitToWidth ? 'active' : ''} aria-pressed={fitToWidth} onClick={onToggleFitToWidth} title="Fit all room columns to the board width. Small, Medium and Large keep their relative unit sizes; the unit itself scales down or up.">↔ Fit to width</button>
+      <button className={fitToWidth ? 'active' : ''} aria-pressed={fitToWidth} onClick={onToggleFitToWidth} title="Fit all room columns to the board width. Small, Medium and Large keep their relative unit sizes; the unit itself scales down or up. Screen breaks split the rooms into equal-width sections that each fit their share.">↔ Fit to width</button>
       <button onClick={onOpenPrint} title="Export the board for a date range as a printout (Save as PDF)">🖨️ Print</button>
       <button onClick={onExportWeekendNotes} title={`Download the ${weekendNotesTitle.toLowerCase()} for this window as a Word document: every setup and pack-down from 5pm today to 7am tomorrow, or 5pm Friday to 7am Monday on a weekend, by room then chronologically, with the setup time from the purple TimeTarget note when there is one`}>📄 {weekendNotesTitle}</button>
       <select value={filterSalespersonId} onChange={event => onFilterSalespersonChange(event.target.value)} aria-label="Filter by salesperson" title="Show one salesperson's blocks at full strength; everyone else's dims to 25%">

@@ -207,7 +207,8 @@ export function buildVenueDoc(choices: WizardChoices): Record<string, any> {
       // hotel's salespeople, not Encore's, so the wizard creates none.
       salespeople: [],
       room_borders: [],
-      operable_walls: []
+      operable_walls: [],
+      screen_breaks: []
     }
   };
   if (choices.headerRow > 1) doc.file_input.header_row = choices.headerRow;
