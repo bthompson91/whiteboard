@@ -21,6 +21,7 @@ import type { MarkupItem } from '../types';
 import type { ParsedVenueConfig } from '../lib/venueConfig';
 import { ROOM_UNIT_WIDTH_PX, type Salesperson } from '../lib/configuration';
 import { blocksFor, blockHasJobNumber, clock, strongBorders, operableWallAfter, timeFraction } from '../lib/blocks';
+import { blockTextLayoutForText, singleLineFontSize, textWidthPerPx, wrappedTextFontSize } from '../lib/textFit';
 import { pointFromAnchor } from '../lib/markupAnchor';
 import type { AnchorLayout } from '../lib/markupAnchor';
 import { dayKind } from '../lib/dateTime';
@@ -86,30 +87,6 @@ function laneInsets(rooms: number[], lane: number | undefined, laneCount: number
   return { left: `${leftPct}%`, right };
 }
 
-// Text measurement for autofitting room names: a shared offscreen
-// canvas, so the name is measured in the same sans-serif the header
-// renders in. Falls back to a per-character estimate when there is no
-// canvas (a non-browser render).
-let measureCanvas: HTMLCanvasElement | null = null;
-function textWidth(text: string, fontSize: number): number {
-  if (typeof document === 'undefined') return text.length * fontSize * 0.6;
-  if (!measureCanvas) measureCanvas = document.createElement('canvas');
-  const ctx = measureCanvas.getContext('2d');
-  if (!ctx) return text.length * fontSize * 0.6;
-  ctx.font = `700 ${fontSize}px sans-serif`;
-  return ctx.measureText(text).width;
-}
-
-// The font size that fits a room name in its column: the header's
-// base size, scaled down when the name is too wide, never below the
-// smallest readable size. A few pixels are kept back for padding.
-function fitFontSize(text: string, colWidth: number, baseSize = 13, minSize = 7): number {
-  const available = Math.max(10, colWidth - 8);
-  const w = textWidth(text, baseSize);
-  if (w <= available) return baseSize;
-  return Math.max(minSize, Math.floor(baseSize * available / w));
-}
-
 export default function PrintView({ venue, bookings, salespeople, roomBorders, operableWalls, randomEventColours = false, markup, startDate, endDate, roomWidthUnits, onClose }: Props) {
   const dates = useMemo(() => {
     try {
@@ -166,7 +143,7 @@ export default function PrintView({ venue, bookings, salespeople, roomBorders, o
     return venue.rooms.map((room, i) => {
       const natural = Math.max(ROOM_MIN, Math.min(ROOM_MAX, (roomWidthUnits?.[i] || 1.2) * ROOM_UNIT_WIDTH_PX));
       if (withContent.has(room.id)) return natural;
-      const nameW = Math.ceil(textWidth(room.name, 10)) + 8;
+      const nameW = Math.ceil(textWidthPerPx(room.name, 700) * 10) + 8;
       return Math.max(EMPTY_ROOM_MIN, Math.min(natural, nameW));
     });
   }, [venue, bookings, roomWidthUnits, startDate, endDate]);
@@ -250,9 +227,9 @@ export default function PrintView({ venue, bookings, salespeople, roomBorders, o
         return (
           <section className="print-chunk" key={chunkIndex} style={{ width: sheetWidth }}>
             <div className="print-grid-header" style={{ gridTemplateColumns: gridTemplate }}>
-              <div className="print-corner">Date / time</div>
+              <div className="print-corner" style={{ fontSize: singleLineFontSize('Date / time', DATE_COL - 1, 14, 700, 0.9) }}>Date / time</div>
               {rooms.map(i => (
-                <div className="print-room-header" key={venue.rooms[i].id} style={{ fontSize: fitFontSize(venue.rooms[i].name, widths[i]) }}>
+                <div className="print-room-header" key={venue.rooms[i].id} style={{ fontSize: singleLineFontSize(venue.rooms[i].name, widths[i] - 1, 13, 700, 0.9) }}>
                   {venue.rooms[i].name}
                 </div>
               ))}
@@ -262,7 +239,7 @@ export default function PrintView({ venue, bookings, salespeople, roomBorders, o
                 const kind = dayKind(date, today);
                 return (
                   <div className={`print-row${kind === 'today' ? ' today' : ''}`} key={date} style={{ gridTemplateColumns: gridTemplate, height: dayHeight }}>
-                    <div className={`print-date-cell ${kind}`}>{dateLabel(date)}</div>
+                    <div className={`print-date-cell ${kind}`} style={{ fontSize: Math.min(singleLineFontSize(dateLabel(date), DATE_COL - 2, 15, 700, 0.54), Math.max(0, (dayHeight - 2) / 1.46)) }}>{dateLabel(date)}</div>
                     {rooms.map(i => <div className="print-room-cell" key={venue.rooms[i].id} />)}
                     {segments.filter(s => s.date === date).map(({ block: b, start, end }) => {
                       // A block that only touches this sheet's rooms is
@@ -293,17 +270,26 @@ export default function PrintView({ venue, bookings, salespeople, roomBorders, o
                       // unavailable, whose body is grey) — the board
                       // does the same.
                       const stripBg = b.unavailable ? printColour(b.salespersonColour || '#9aa0a6') : printColour(b.colour);
-                      // A block too short to show text legibly hides
-                      // it: the compact line (10px) would be clipped to
-                      // a sliver. The block stays as a coloured bar.
-                      const showText = height >= 12;
                       const label = `${b.title}${b.initials || b.jobNumber ? ` | ${[b.initials, b.jobNumber].filter(Boolean).join(' ')}` : ''}`;
+                      // Text always fits the printed cell, with no
+                      // minimum size and no short-block hiding: the
+                      // compact line wraps and shrinks, and the facts
+                      // strip and title shrink together.
+                      const areaWidth = widths.slice(clipFirst, clipLast + 1).reduce((sum, w) => sum + w, 0);
+                      const laneCount = b.laneCount ?? 1;
+                      const lane = b.lane ?? 0;
+                      const blockWidth = Math.max(0, areaWidth / laneCount - ((lane === laneCount - 1 && strongAfter[b.rooms[b.rooms.length - 1]]) ? 3 : 0));
+                      const factsText = b.facts.length ? b.facts[0] : `${clock(b.mainStart)}–${clock(b.mainEnd)}`;
+                      const textLayout = blockTextLayoutForText(blockWidth, height, [factsText], label, 12, 64);
+                      const compactText = `${label} · ${clock(b.mainStart)}–${clock(b.mainEnd)}`;
+                      const compactFontSize = wrappedTextFontSize(compactText, blockWidth, height, 10);
                       return (
                         <div
                           key={`${b.date}|${b.title}|${b.rooms.join(',')}|${b.ids.join(',')}`}
                           className="print-block"
                           style={{
                             gridColumn: `${clipFirst - firstRoom + 2} / ${clipLast - firstRoom + 3}`,
+                            gridTemplateColumns: compact ? undefined : `${textLayout.factsWidth}px minmax(0,1fr)`,
                             gridRow: 1,
                             alignSelf: 'start',
                             marginTop: timeFraction(start) * dayHeight,
@@ -315,14 +301,14 @@ export default function PrintView({ venue, bookings, salespeople, roomBorders, o
                           }}
                           title={[b.title, `${b.date} ${clock(b.mainStart)}–${clock(b.mainEnd)}`, ...b.facts].join('\n')}
                         >
-                          {showText && (compact ? (
-                            <div className="print-block-compact">{label} · {clock(b.mainStart)}–{clock(b.mainEnd)}</div>
+                          {compact ? (
+                            <div className="print-block-compact" style={{ fontSize: compactFontSize }}><span>{compactText}</span></div>
                           ) : (
                             <>
-                              <div className="print-block-facts" style={{backgroundColor:stripBg}}>{b.facts.length ? b.facts[0] : `${clock(b.mainStart)}–${clock(b.mainEnd)}`}</div>
-                              <div className="print-block-title">{label}</div>
+                              <div className="print-block-facts" style={{backgroundColor:stripBg,fontSize:textLayout.factsFontSize}}>{factsText}</div>
+                              <div className="print-block-title" style={{fontSize:textLayout.titleFontSize}}><span>{label}</span></div>
                             </>
-                          ))}
+                          )}
                         </div>
                       );
                     })}

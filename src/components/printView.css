@@ -15,21 +15,21 @@ printable height would spill onto a blank second page. */
 .print-view-actions button.primary{background:#7a1f1f;color:#fff}
 .print-chunk{flex:none;margin:0 auto 0;padding:0 0 8px}
 .print-grid-header{display:grid;border-bottom:2px solid #141414}
-.print-corner,.print-room-header{padding:6px;border-right:1px solid #141414;font-weight:700;text-align:center;overflow:hidden;white-space:nowrap}
+.print-corner,.print-room-header{padding:.45em;border-right:1px solid #141414;font-weight:700;text-align:center;overflow:hidden;white-space:nowrap}
 .print-corner{text-align:left}
 .print-grid-body{position:relative}
 .print-row{position:relative;display:grid;break-inside:avoid;page-break-inside:avoid}
 .print-row.today{background:#fff9c4}
-.print-date-cell{position:sticky;left:0;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;border-right:2px solid #141414;border-bottom:1px solid #141414;padding:2px 4px;text-align:center}
+.print-date-cell{position:sticky;left:0;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:15px;border-right:2px solid #141414;border-bottom:1px solid #141414;padding:.13em .27em;text-align:center}
 .print-date-cell.past{background:#d9d9d9}
 .print-date-cell.today{background:#ffff00;color:#ff0000}
 .print-date-cell.future{background:#b6d7a8}
 .print-room-cell{border-right:1px solid #141414;border-bottom:1px solid #141414;background:#fff}
 .print-row.today .print-room-cell{background:#fff9c4}
 .print-block{position:relative;display:grid;grid-template-columns:auto minmax(0,1fr);overflow:hidden;background:#fff;border:1px solid #141414;font-size:11px;line-height:1.2;z-index:1}
-.print-block-facts{border-right:1px solid #999;overflow:hidden;font-size:12px;font-weight:700;padding:1px 3px}
-.print-block-title{padding:0 3px;min-width:0;overflow:hidden;font-weight:600;display:flex;align-items:center;justify-content:center;text-align:center}
-.print-block-compact{grid-column:1/-1;min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 3px}
+.print-block-facts{border-right:1px solid #999;overflow:hidden;font-weight:700;padding:0 .2em;white-space:nowrap;display:flex;align-items:center}
+.print-block-title{padding:0 .2em;min-width:0;overflow:hidden;overflow-wrap:normal;font-weight:600;display:flex;align-items:center;justify-content:center;text-align:center}.print-block-title>span{max-width:100%;max-height:100%;overflow:hidden}
+.print-block-compact{grid-column:1/-1;min-width:0;overflow:hidden;white-space:normal;overflow-wrap:normal;font-weight:600;display:flex;align-items:center;justify-content:center;text-align:center;padding:0 .2em}.print-block-compact>span{max-width:100%;max-height:100%;overflow:hidden}
 .print-note{position:absolute;color:#7a1f1f;font-weight:600;font-size:16px;line-height:1.25;white-space:pre-wrap;max-width:280px;padding:2px;z-index:2}
 .print-note.highlight{background:#ffff00}
 .print-note.timetarget{color:#6a1b9a}

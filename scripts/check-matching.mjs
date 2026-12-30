@@ -24,6 +24,7 @@ try {
       join(root, 'src/lib/dateTime.ts'),
       join(root, 'src/lib/configuration.ts'),
       join(root, 'src/lib/blocks.ts'),
+      join(root, 'src/lib/textFit.ts'),
       join(root, 'src/lib/markupAnchor.ts'),
       join(root, 'src/lib/bookingIdentity.ts'),
       join(root, 'src/lib/sharedFile.ts'),
@@ -51,7 +52,8 @@ try {
   const { dateValue, timeValue, dayKind } = await import(pathToFileURL(join(dir, 'dateTime.js')).href);
   const { resolveSalesperson, bookingColour, salespersonInitials, UNAVAILABLE_SALESPERSON, isNoAv, boardSettings, readConfiguration, normalizeConfigDoc, writeConfiguration, renameRoomInConfig, roomColumnWidths } = await import(pathToFileURL(join(dir, 'configuration.js')).href);
   const { createSharedFile, parseSharedFile, serializeSharedFile, isGzipBytes, gzNameFor } = await import(pathToFileURL(join(dir, 'sharedFile.js')).href);
-  const { blocksFor, blockJobNumber, blockHasJobNumber, blockSegments, strongBorders, operableWallAfter, likeBookings, relatedBookings, blockCountForBookings, timeFraction, fitFontSize, assignLanes, isBlockHidden, setBlockHidden, eventColour, spanInRoom, notesMatch, headerGroups, memberShortName, configTableRows, boardRoomOrder } = await import(pathToFileURL(join(dir, 'blocks.js')).href);
+  const { blocksFor, blockJobNumber, blockHasJobNumber, blockSegments, strongBorders, operableWallAfter, likeBookings, relatedBookings, blockCountForBookings, timeFraction, assignLanes, isBlockHidden, setBlockHidden, eventColour, spanInRoom, notesMatch, headerGroups, memberShortName, configTableRows, boardRoomOrder } = await import(pathToFileURL(join(dir, 'blocks.js')).href);
+  const { fitFontSize, fitWrappedFontSize, fitBlockTextLayout, wrappedLineCount } = await import(pathToFileURL(join(dir, 'textFit.js')).href);
   const { pointFromAnchor, anchorFromPoint } = await import(pathToFileURL(join(dir, 'markupAnchor.js')).href);
   const { bookingId, identityKey, matchJobNumber } = await import(pathToFileURL(join(dir, 'bookingIdentity.js')).href);
   const { parseVenueConfig, resolveRooms, expandMappingMembers } = await import(pathToFileURL(join(dir, 'venueConfig.js')).href);
@@ -169,14 +171,22 @@ try {
   check('midnight is the top of the day', timeFraction(0) === 0);
   check('06:00 is 4.5/22.5 of the day height', Math.abs(timeFraction(360) - 4.5 / 22.5) < 1e-9, String(timeFraction(360)));
   check('midnight next day is the bottom', timeFraction(1440) === 1);
-  // Room names are normalised: the largest size that fits every name
-  // in its own column, decided by the tightest room. A name measured
-  // 100 wide at 13px in a 100-wide column fits at 13; the same name
-  // in a 50-wide column fits at 6, which floors to the 8 minimum.
+  // Cell text always fits: sizes are continuous and there is no
+  // minimum. A name measured 100 wide at 13px in a 100-wide column
+  // fits at 13; the same name in a 50-wide column fits at 6.5, and a
+  // very narrow column shrinks it further instead of clipping it.
   check('room name size fits every name in its column', fitFontSize([100, 100], [100, 100]) === 13);
-  check('the tightest room decides the size for all', fitFontSize([100, 200], [100, 100]) === 8, String(fitFontSize([100, 200], [100, 100])));
+  check('the tightest room decides the size for all', fitFontSize([100, 200], [100, 100]) === 6.5, String(fitFontSize([100, 200], [100, 100])));
   check('room name size never exceeds the maximum', fitFontSize([10], [1000]) === 24);
-  check('room name size never drops below the minimum', fitFontSize([1000], [10]) === 8);
+  check('cell text shrinks below the old minimum instead of clipping', fitFontSize([1000], [10]) === 0.13, String(fitFontSize([1000], [10])));
+  check('wrapped text counts whole words only', wrappedLineCount([4, 4, 4], 1, 9) === 2);
+  check('one long word shrinks the wrapped font to fit', fitWrappedFontSize([20], 1, 42, 100, 64) <= 2.05, String(fitWrappedFontSize([20], 1, 42, 100, 64)));
+  check('wrapped text also fits the cell height', fitWrappedFontSize([4, 4, 4, 4], 1, 20, 12, 64) <= 5, String(fitWrappedFontSize([4, 4, 4, 4], 1, 20, 12, 64)));
+  const narrowBlock = fitBlockTextLayout(54, 40, [3, 3, 3], [8, 8, 8, 8], 1, 15, 64);
+  check('narrow block facts strip takes at most 45% of the width', narrowBlock.factsWidth <= 52 * 0.45 + 0.01, JSON.stringify(narrowBlock));
+  check('narrow block facts and title both shrink to fit', narrowBlock.factsFontSize < 15 && narrowBlock.titleFontSize > 0 && narrowBlock.titleFontSize < 8, JSON.stringify(narrowBlock));
+  const shortBlock = fitBlockTextLayout(160, 10, [3, 3], [8, 8], 1, 15, 64);
+  check('short block text fits its height instead of hiding', shortBlock.factsFontSize <= 8 / (2 * 1.27) + 0.01 && shortBlock.titleFontSize <= 8, JSON.stringify(shortBlock));
   check('a night hour is 75% of a day hour', Math.abs((timeFraction(60) - timeFraction(0)) - 0.75 * (timeFraction(780) - timeFraction(720))) < 1e-9);
   check('a 3-hour night booking is 75% of a 3-hour daytime booking', Math.abs((timeFraction(180) - timeFraction(0)) - 0.75 * (timeFraction(720) - timeFraction(540))) < 1e-9);
 

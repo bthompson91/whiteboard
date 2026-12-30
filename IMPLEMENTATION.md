@@ -377,14 +377,17 @@ render at their exact times with no snapping.
   fraction of the day: night hours 00:00–06:00 render at 75% of the height
   of day hours (6 night hours = 4.5 units, 18 day hours = 18 units, 22.5
   total). Both the board and the print view use it.
-- **Titles.** `FitTitle` binary-searches the largest font (8–64px) whose
-  text fits the block; the font is capped at 80% of the block height and the
-  text must fit inside the block (100%). Words wrap by whole words
-  (`overflow-wrap: normal`); a word that still does not fit at minimum size
-  is clipped, never split. Room names and dates size per cell
-  (`roomNameFontSizes`, `dateFontSizes` in BookingGrid, measured on a canvas
-  with `fitFontSize`): each room name gets the biggest font that fits its
-  own column, each date the biggest that fits the 160px date column.
+- **Cell text.** Text inside a cell always fits that cell. Board and print
+  booking facts, titles, compact lines, room/group/member headers, dates and
+  the corner label use continuous font sizes with no minimum (`src/lib/textFit.ts`),
+  measured on a canvas in the board font and re-measured when that font loads.
+  Booking facts take at most 45% of the block width so they cannot starve the
+  title; facts and title then shrink together until every line fits the block
+  width and height. There is no short-block text hiding and no print ellipsis.
+  Title font is capped at 80% of block height. Words wrap by whole words
+  (`overflow-wrap: normal`); one long word shrinks the font rather than
+  splitting or clipping. Padding is in em where it would otherwise stop a
+  narrow cell fitting.
 - **No job number.** A block with no job number (`blockHasJobNumber` in
   `blocks.ts`: a real number set, not empty and not NO AV — NO AV is
   already unavailable and grey) renders with a white body and only its

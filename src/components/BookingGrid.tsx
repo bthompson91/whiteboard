@@ -1,9 +1,10 @@
-import { CSSProperties, MutableRefObject, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { CSSProperties, MutableRefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { addDays, eachDayOfInterval, format, parseISO } from 'date-fns';
 import { Booking, JobEntry } from '../types';
 import { ParsedVenueConfig } from '../lib/venueConfig';
 import { bookingColour, isNoAv, readableText, resolveSalesperson, roomColumnWidths, Salesperson, UNAVAILABLE_SALESPERSON } from '../lib/configuration';
-import { Block, blocksFor, blockHasJobNumber, blockJobNumber, blockSegments, boardRoomOrder, clock, eventColour, fitFontSize, headerGroups, isBlockHidden, likeBookings, memberShortName, relatedBookings, blockCountForBookings, setBlockHidden, strongBorders, operableWallAfter, timeFraction } from '../lib/blocks';
+import { Block, blocksFor, blockHasJobNumber, blockJobNumber, blockSegments, boardRoomOrder, clock, eventColour, headerGroups, isBlockHidden, likeBookings, memberShortName, relatedBookings, blockCountForBookings, setBlockHidden, strongBorders, operableWallAfter, timeFraction } from '../lib/blocks';
+import { blockTextLayoutForText, clearTextWidthCache, singleLineFontSize, textWidthPerPx } from '../lib/textFit';
 import { applyJobNumberEdits } from '../lib/reviewApply';
 import { findJobCandidates, jobSalesperson, salesPersonMatches, JobCandidate } from '../lib/jobsImport';
 import { dayKind } from '../lib/dateTime';
@@ -51,39 +52,19 @@ interface Props {
   scrollToTodayRef?: MutableRefObject<(() => void) | null>;
 }
 // Each room name gets its own font size: the biggest size that fits
-// that name in its own column. Each name is measured at a reference
-// size and scaled to its column width, so a short name in a wide room
-// renders larger than a long name in a narrow room. The header does
-// not wrap, so a name that fits at the computed size stays on one line.
-function roomNameFontSizes(names: string[], widths: number[]): number[] {
-  if (typeof document === 'undefined') return names.map(() => 13);
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return names.map(() => 13);
-  const ref = 13;
-  ctx.font = `700 ${ref}px 'Fira Sans', Calibri, 'Segoe UI', sans-serif`;
-  return names.map((name, i) => {
-    const textWidth = ctx.measureText(name).width;
-    const available = Math.max(1, (widths[i] || 150) - 20);
-    return fitFontSize([textWidth], [available], ref);
-  });
+// that name in its own column, with no minimum size. Fit-to-width can
+// make a column very narrow; the name shrinks to fit it instead of
+// clipping. The header does not wrap, so a name that fits at the
+// computed size stays on one line.
+function roomNameFontSizes(names: string[], widths: number[], maxSize = 24): number[] {
+  return names.map((name, i) => singleLineFontSize(name, Math.max(0, (widths[i] || 150) - 2), maxSize, 700, 1.2));
 }
 // Each date label gets its own font size: the biggest size that fits
-// that date in the 160px date column. Each label is measured at a
-// reference size and scaled to the column width, so a short date
-// renders larger than a long one. The label does not wrap.
-function dateFontSizes(labels: string[], columnWidth: number): number[] {
-  if (typeof document === 'undefined') return labels.map(() => 23);
-  const canvas = document.createElement('canvas');
-  const ctx = canvas.getContext('2d');
-  if (!ctx) return labels.map(() => 23);
-  const ref = 23;
-  ctx.font = `700 ${ref}px 'Fira Sans', Calibri, 'Segoe UI', sans-serif`;
-  return labels.map(label => {
-    const textWidth = ctx.measureText(label).width;
-    const available = Math.max(1, columnWidth - 8);
-    return fitFontSize([textWidth], [available], ref, 48, 12);
-  });
+// that date in the 160px date column and inside the day height, again
+// with no minimum. The label does not wrap.
+function dateFontSizes(labels: string[], columnWidth: number, dayHeight: number): number[] {
+  const heightCap = Math.max(0, (dayHeight - 2) / 1.34);
+  return labels.map(label => Math.min(singleLineFontSize(label, Math.max(0, columnWidth - 2), 48, 700, 0.3), heightCap));
 }
 function normalizeJobNumber(value:string){const trimmed=value.trim();if(!trimmed)return '';return /^\d+$/.test(trimmed)?trimmed.replace(/^0+(?=\d)/,''):trimmed;}
 // The times strip shows only the first time of each entry: a setup that
@@ -104,53 +85,20 @@ function laneInsets(block: Block, strongAfter: boolean[]): { left: number | stri
     : `${((laneCount - 1 - lane) / laneCount) * 100}%`;
   return { left, right };
 }
-// The block title grows to fill its block: the largest font (8-64px)
-// that still fits without cutting any text off, re-measured when the
-// text or the block size changes. The font size is capped at 80% of
-// the block's height, and the text itself must fit inside the block:
-// a multi-line title at a large font can be taller than the font size,
-// so capping the font size alone still let titles spill over the block
-// and overlap the block below. (Capping the text itself at 80% of the
-// block forced every title to the 8px minimum, because a day is only
-// ~100px tall and the title's padding and line height already fill
-// most of a short block — the padding is gone and the text now fits
-// the block instead.)
-function FitTitle({ text }: { text: string }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const [fontSize, setFontSize] = useState(11);
-  const fit = useCallback(() => {
-    const el = ref.current;
-    if (!el) return;
-    const cap = Math.max(8, Math.floor(el.clientHeight * 0.8));
-    let lo = 8, hi = Math.min(64, cap), best = 8;
-    const fits = (size: number) => {
-      el.style.fontSize = `${size}px`;
-      return el.scrollWidth <= el.clientWidth + 1 && el.scrollHeight <= el.clientHeight + 1;
-    };
-    if (fits(hi)) best = hi;
-    else {
-      while (lo <= hi) {
-        const mid = Math.floor((lo + hi) / 2);
-        if (fits(mid)) { best = mid; lo = mid + 1; }
-        else hi = mid - 1;
-      }
-    }
-    el.style.fontSize = `${best}px`;
-    setFontSize((prev) => (prev === best ? prev : best));
-  }, []);
-  useLayoutEffect(() => {
-    fit();
-    const el = ref.current;
-    if (!el) return;
-    const observer = new ResizeObserver(fit);
-    observer.observe(el);
-    return () => observer.disconnect();
-  }, [fit, text]);
-  return <div ref={ref} className="booking-title" style={{ fontSize }}>{text}</div>;
-}
 export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
   const root=useRef<HTMLDivElement>(null),header=useRef<HTMLDivElement>(null);
   const [size,setSize]=useState({day:100,availableWidth:0});
+  // Text is fitted from canvas measurements. If the board font arrives
+  // after first render, measure again with the real font so a fallback
+  // measurement cannot leave text too wide for its cell.
+  const [,setFontVersion]=useState(0);
+  useEffect(()=>{
+    let live=true;
+    const bump=()=>{clearTextWidthCache();if(live)setFontVersion(v=>v+1);};
+    document.fonts?.ready.then(bump).catch(()=>{});
+    document.fonts?.addEventListener?.('loadingdone',bump);
+    return ()=>{live=false;document.fonts?.removeEventListener?.('loadingdone',bump);};
+  },[]);
   const selected=bookings.find(booking=>booking.id===selectedBookingId)||null;
   const [draft,setDraft]=useState<Booking|null>(null);
   const [applyAllPrompt,setApplyAllPrompt]=useState<{salespersonId:string;colour?:string;name:string;like:Booking[];likeBlockCount:number}|null>(null);
@@ -391,7 +339,8 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
   const mergeRightTitle=!draftRoomIndices.length||Math.max(...draftRoomIndices)>=displayVenue.rooms.length-1?undefined:strongAfter[Math.max(...draftRoomIndices)]?'A strong border separates this room from the one to the right.':'The wall between these rooms is not operable, so they cannot merge.';
   // The date labels share one fitted size that fills the 160px date
   // column, the same way the room names fill theirs.
-  const dateFontSizesValue=dateFontSizes(dates.map(d=>format(parseISO(d),'EEE dd MMM')),160);
+  const dateFontSizesValue=dateFontSizes(dates.map(d=>format(parseISO(d),'EEE dd MMM')),160,size.day);
+  const cornerFontSize=roomNameFontSizes(['Date / time'],[160],13)[0];
   // Snap to today: scroll so today's row (or the next date after it,
   // when today is not on the board) sits just below the sticky header,
   // and scroll all the way left, so the first rooms are in view too.
@@ -424,22 +373,27 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
     scrollToToday(false);
   },[dates[0],dates[dates.length-1],today]);
   return <div className="booking-grid" ref={root} style={style}>
-    <div className="grid-header" ref={header} style={{gridTemplateColumns:columns,gridTemplateRows:'auto auto'}}><div className="corner group-edge" style={{gridRow:'1 / 3',gridColumn:1}}>Date / time</div>{headerLayout.groups.map((g,gi)=><div className={`room-header room-header-group${strongAfter[g.end]?' group-edge':''}`} key={`group-${g.name}`} data-group={g.name} style={{gridRow:1,gridColumn:`${g.start+2} / ${g.end+3}`,fontSize:groupFontSizes[gi]}}>{g.name}</div>)}{displayVenue.rooms.map((r,i)=>{const gi=headerLayout.memberOf[i];if(gi===null)return <div className={`room-header${strongAfter[i]?' group-edge':''}`} key={r.id} data-room={r.id} style={{gridRow:'1 / 3',gridColumn:i+2,fontSize:roomFontSizes[i]}}>{r.name}</div>;return <div className={`room-header room-header-member${strongAfter[i]?' group-edge':''}`} key={r.id} data-room={r.id} style={{gridRow:2,gridColumn:i+2,fontSize:memberFontSizes[i]}}>{memberShortName(headerLayout.groups[gi].name,r.name)}</div>;})}</div>
+    <div className="grid-header" ref={header} style={{gridTemplateColumns:columns,gridTemplateRows:'auto auto'}}><div className="corner group-edge" style={{gridRow:'1 / 3',gridColumn:1,fontSize:cornerFontSize}}>Date / time</div>{headerLayout.groups.map((g,gi)=><div className={`room-header room-header-group${strongAfter[g.end]?' group-edge':''}`} key={`group-${g.name}`} data-group={g.name} style={{gridRow:1,gridColumn:`${g.start+2} / ${g.end+3}`,fontSize:groupFontSizes[gi]}}>{g.name}</div>)}{displayVenue.rooms.map((r,i)=>{const gi=headerLayout.memberOf[i];if(gi===null)return <div className={`room-header${strongAfter[i]?' group-edge':''}`} key={r.id} data-room={r.id} style={{gridRow:'1 / 3',gridColumn:i+2,fontSize:roomFontSizes[i]}}>{r.name}</div>;return <div className={`room-header room-header-member${strongAfter[i]?' group-edge':''}`} key={r.id} data-room={r.id} style={{gridRow:2,gridColumn:i+2,fontSize:memberFontSizes[i]}}>{memberShortName(headerLayout.groups[gi].name,r.name)}</div>;})}</div>
     {!dates.length&&<div className="empty-state">Load a booking file to display bookings.</div>}
     {dates.map((date,dateIndex)=><div className={`grid-row${date===today?' today':''}`} key={date} data-date={date} style={{gridTemplateColumns:columns}}>
       <div className={`date-cell ${dayKind(date, today)} group-edge day-edge`}><div className="date-label" style={{fontSize:dateFontSizesValue[dateIndex]}}>{format(parseISO(date),'EEE dd MMM')}</div></div>
       {displayVenue.rooms.map((r,i)=><div className={`room-cell${strongAfter[i]?' group-edge':''} day-edge`} key={r.id}/>)}
       {segments.filter(s=>s.date===date).map(({block:b,start,end,continuation})=>{
-        // A block too short to show text legibly hides its text: even
-        // the smallest title (8px) and the facts (15px) would be
-        // clipped to a sliver — the 1-hour teardown continuation showed
-        // as a thin strip of tiny text. The facts strip stays, empty
-        // but coloured, so the salesperson colour still shows and a
-        // block with no job number (white body) stays visible. The
-        // tooltip still carries the title and times.
+        // Every piece of text in the block is fitted to the block
+        // itself, with no minimum font size and no height threshold
+        // that hides it. A narrow fit-to-width column or a short
+        // booking gets smaller facts and title text, never clipped
+        // text. Words wrap whole; a long word shrinks the title.
         const height=Math.max(1,(timeFraction(end)-timeFraction(start))*size.day);
-        const showText=height>=16;
-        return <div key={JSON.stringify([b.date,b.title,b.rooms,b.ids])} className={`booking-block ${editingEnabled?'editable':'locked'}${selectedBookingId&&b.ids.includes(selectedBookingId)?' selected':''}${paintMode?' painting':''}`} style={{gridColumn:`${b.rooms[0]+2} / ${b.rooms[b.rooms.length-1]+3}`,gridRow:1,...laneInsets(b,strongAfter),top:timeFraction(start)*size.day,height,backgroundColor:b.unavailable?'#9aa0a6':(blockHasJobNumber(b)?(b.colour||'var(--paper)'):'white'),opacity:filterSalespersonId?(b.salespersonId===filterSalespersonId&&b.date>=yesterday?(b.hidden?0.45:undefined):0.25):(b.hidden?0.45:undefined),borderStyle:b.hidden?'dashed':undefined,zIndex:draft&&b.ids.includes(draft.id)?3001:undefined,cursor:paintMode?'copy':undefined}} title={[b.title,`${b.date} ${clock(b.mainStart)}–${clock(b.mainEnd)}`,...b.facts].join('\n')} onClick={()=>{
+        const areaWidth=b.rooms.reduce((sum,i)=>sum+(widths[i]||0),0);
+        const laneCount=b.laneCount??1;
+        const lane=b.lane??0;
+        const blockWidth=Math.max(0,areaWidth/laneCount-((lane===laneCount-1&&strongAfter[b.rooms[b.rooms.length-1]])?3:0));
+        const factLines=[...b.facts.filter(t=>/setup/i.test(t)).map(firstTime),clock(b.mainStart).slice(0,5),clock(b.mainEnd).slice(0,5),...b.facts.filter(t=>!/setup/i.test(t)).map(firstTime)];
+        const titleText=[b.title,[b.initials,b.jobNumber].filter(Boolean).join(' ')].filter(Boolean).join(' | ') + (b.hidden ? ' — hidden' : '');
+        const textLayout=blockTextLayoutForText(blockWidth,height,factLines,titleText,15,64);
+        const continuedFontSize=continuation?Math.min(8,Math.max(0,height-3)/1.2,Math.max(0,blockWidth-3)/(textWidthPerPx('continued',400)+0.25)):0;
+        return <div key={JSON.stringify([b.date,b.title,b.rooms,b.ids])} className={`booking-block ${editingEnabled?'editable':'locked'}${selectedBookingId&&b.ids.includes(selectedBookingId)?' selected':''}${paintMode?' painting':''}`} style={{gridColumn:`${b.rooms[0]+2} / ${b.rooms[b.rooms.length-1]+3}`,gridRow:1,gridTemplateColumns:`${textLayout.factsWidth}px minmax(0,1fr)`,...laneInsets(b,strongAfter),top:timeFraction(start)*size.day,height,backgroundColor:b.unavailable?'#9aa0a6':(blockHasJobNumber(b)?(b.colour||'var(--paper)'):'white'),opacity:filterSalespersonId?(b.salespersonId===filterSalespersonId&&b.date>=yesterday?(b.hidden?0.45:undefined):0.25):(b.hidden?0.45:undefined),borderStyle:b.hidden?'dashed':undefined,zIndex:draft&&b.ids.includes(draft.id)?3001:undefined,cursor:paintMode?'copy':undefined}} title={[b.title,`${b.date} ${clock(b.mainStart)}–${clock(b.mainEnd)}`,...b.facts].join('\n')} onClick={()=>{
           if(draft)return;
           // Paint mode: a click paints the block instead of opening it.
           // It works in editor role even while the board is locked, so
@@ -447,9 +401,9 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
           if(paintMode){paintBlock(b,paintSalespersonId,paintApplyAll);return;}
           if(editingEnabled){const booking=bookings.find(item=>item.id===b.ids[0]);if(booking)openInspector(booking,b.rooms.map(i=>displayVenue.rooms[i].id));}
         }}>
-        {showText?<div className="booking-facts" style={{backgroundColor:b.unavailable?(b.salespersonColour||'#9aa0a6'):(b.colour||undefined)}}>{b.facts.filter(t=>/setup/i.test(t)).map(t=><div key={t}>{firstTime(t)}</div>)}<div>{clock(b.mainStart).slice(0,5)}</div><div>{clock(b.mainEnd).slice(0,5)}</div>{b.facts.filter(t=>!/setup/i.test(t)).map(t=><div key={t}>{firstTime(t)}</div>)}</div>:<div className="booking-facts" style={{backgroundColor:b.unavailable?(b.salespersonColour||'#9aa0a6'):(b.colour||undefined),minWidth:12}} />}
-        {showText&&<FitTitle text={[b.title,[b.initials,b.jobNumber].filter(Boolean).join(' ')].filter(Boolean).join(' | ') + (b.hidden ? ' — hidden' : '')} />}
-        {continuation&&showText&&<span style={{position:'absolute',right:2,bottom:0,fontSize:8,pointerEvents:'none'}}>continued</span>}
+        <div className="booking-facts" style={{backgroundColor:b.unavailable?(b.salespersonColour||'#9aa0a6'):(b.colour||undefined),fontSize:textLayout.factsFontSize}}>{factLines.map((t,i)=><div key={`${t}-${i}`}>{t}</div>)}</div>
+        <div className="booking-title" style={{fontSize:textLayout.titleFontSize}}><span>{titleText}</span></div>
+        {continuation&&<span style={{position:'absolute',right:continuedFontSize*0.25,bottom:0,fontSize:continuedFontSize,lineHeight:1.2,pointerEvents:'none'}}>continued</span>}
       </div>;})}
     </div>)}
     {draft&&(
