@@ -62,7 +62,7 @@ try {
   const { venueKey, linkedKey, venueYamlKey, boardCacheKey, markupKey, revisionKey, previousImportKey, roleKey, editorSessionKey, fitToWidthKey, VENUE_KEY_BASES } = await import(pathToFileURL(join(dir, 'venueStore.js')).href);
   const { parseRegistry, canSeeAllVenues, mergeVenues, upsertVenue, removeVenueFromRegistry, emptyRegistry, serializeRegistry, REGISTRY_FORMAT, REGISTRY_VERSION, REGISTRY_FILENAME } = await import(pathToFileURL(join(dir, 'venueRegistry.js')).href);
   const { findTimetargetColumns, resolveTimetargetRoom, resolveTimetargetRooms, normalizeTimetargetArea, shortFunctionName, eventMatchesEvent, timetargetNoteKey, timetargetNoteText, parseTimetargetWorkbook, applyTimetargetRows } = await import(pathToFileURL(join(dir, 'timetargetImport.js')).href);
-  const { findJobsColumns, jobArea, jobEvent, jobNameScore, salesPersonMatches, jobSalesperson, findJobCandidates, parseJobsWorkbook, parseJobsText } = await import(pathToFileURL(join(dir, 'jobsImport.js')).href);
+  const { findJobsColumns, jobArea, jobEvent, jobNameScore, salesPersonMatches, jobSalesperson, findJobCandidates, parseJobsWorkbook, parseJobsText, r2OrderFolderUrl } = await import(pathToFileURL(join(dir, 'jobsImport.js')).href);
   const { overnightWindow, headerRangeLabel, headerTableDays, parseHhmm, roomDisplayName, roomGroupName, collectOvernightItems, buildWeekendNotesDocx } = await import(pathToFileURL(join(dir, 'weekendNotes.js')).href);
   const { placeNote, noteOverlapsBlock } = await import(pathToFileURL(join(dir, 'notePlacement.js')).href);
   const { countMarkupOfType, clearMarkupOfType } = await import(pathToFileURL(join(dir, 'markup.js')).href);
@@ -756,6 +756,7 @@ try {
     return acme?.area === 'Pall' && acme?.event === 'Zenith and Apex Retired Staff Christmas Lunch 2026' && acme?.salesPerson === 'Cora Carter' && acme?.startDate === '2026-11-24' && acme?.endDate === '2026-11-24';
   })(), JSON.stringify(jobsParsed.jobs.map(j => [j.orderId, j.area, j.event, j.startDate])));
   const jobsList = jobsParsed.jobs;
+  check('R2 order folder URL pads the order id to 12 digits', r2OrderFolderUrl('900001') === 'https://psavaus.sharepoint.com/sites/APACR2OrderFolders/Shared%20Documents/Forms/AllItems.aspx?id=%2Fsites%2FAPACR2OrderFolders%2FShared%20Documents%2FR2%20Production%20Order%20Folder%2FOpen%20Orders%2F000000900001' && r2OrderFolderUrl('NO AV') === null);
   const pastedJobs = parseJobsText('false\t000000900001\tReservation\tOpen\tHZN | Sample Wedding\t100\tSample Company\tSample Contact\t27-02-2027 19:00\t28-02-2027 00:00\tCora Carter');
   check('pasted job rows parse like the headerless export', pastedJobs.jobs.length === 1 && pastedJobs.jobs[0].orderId === '900001' && pastedJobs.jobs[0].salesPerson === 'Cora Carter', JSON.stringify(pastedJobs));
   // Headerless sales-system export: fixed columns, padded Order Id,

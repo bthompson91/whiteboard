@@ -6,7 +6,7 @@ import { bookingColour, isNoAv, readableText, resolveSalesperson, roomColumnWidt
 import { Block, blocksFor, blockHasJobNumber, blockJobNumber, blockSegments, boardRoomOrder, clock, eventColour, headerGroups, isBlockHidden, likeBookings, memberShortName, relatedBookings, blockCountForBookings, setBlockHidden, strongBorders, operableWallAfter, timeFraction } from '../lib/blocks';
 import { blockTextLayoutForText, clearTextWidthCache, singleLineFontSize, textWidthPerPx } from '../lib/textFit';
 import { applyJobNumberEdits } from '../lib/reviewApply';
-import { findJobCandidates, jobSalesperson, salesPersonMatches, JobCandidate } from '../lib/jobsImport';
+import { findJobCandidates, jobSalesperson, r2OrderFolderUrl, salesPersonMatches, JobCandidate } from '../lib/jobsImport';
 import { dayKind } from '../lib/dateTime';
 import '../board.css';
 import './bookingInspector.css';
@@ -405,7 +405,8 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
         const lane=b.lane??0;
         const blockWidth=Math.max(0,areaWidth/laneCount-((lane===laneCount-1)?(screenBreakAfter[b.rooms[b.rooms.length-1]]?6:strongAfter[b.rooms[b.rooms.length-1]]?3:0):0));
         const factLines=[...b.facts.filter(t=>/setup/i.test(t)).map(firstTime),clock(b.mainStart).slice(0,5),clock(b.mainEnd).slice(0,5),...b.facts.filter(t=>!/setup/i.test(t)).map(firstTime)];
-        const titleText=[b.title,[b.initials,b.jobNumber].filter(Boolean).join(' ')].filter(Boolean).join(' | ') + (b.hidden ? ' — hidden' : '');
+        const folderUrl=r2OrderFolderUrl(b.jobNumber||'');
+        const titleText=[b.title,[b.initials,b.jobNumber,folderUrl?'📁':undefined].filter(Boolean).join(' ')].filter(Boolean).join(' | ') + (b.hidden ? ' — hidden' : '');
         const textLayout=blockTextLayoutForText(blockWidth,height,factLines,titleText,15,64);
         const continuedFontSize=continuation?Math.min(8,Math.max(0,height-3)/1.2,Math.max(0,blockWidth-3)/(textWidthPerPx('continued',400)+0.25)):0;
         return <div key={JSON.stringify([b.date,b.title,b.rooms,b.ids])} className={`booking-block ${editingEnabled?'editable':'locked'}${selectedBookingId&&b.ids.includes(selectedBookingId)?' selected':''}${paintMode?' painting':''}`} style={{gridColumn:`${b.rooms[0]+2} / ${b.rooms[b.rooms.length-1]+3}`,gridRow:1,gridTemplateColumns:`${textLayout.factsWidth}px minmax(0,1fr)`,...laneInsets(b,strongAfter,screenBreakAfter),top:timeFraction(start)*size.day,height,backgroundColor:b.unavailable?'#9aa0a6':(blockHasJobNumber(b)?(b.colour||'var(--paper)'):'white'),opacity:filterSalespersonId?(b.salespersonId===filterSalespersonId&&b.date>=yesterday?(b.hidden?0.45:undefined):0.25):(b.hidden?0.45:undefined),borderStyle:b.hidden?'dashed':undefined,zIndex:draft&&b.ids.includes(draft.id)?3001:undefined,cursor:paintMode?'copy':undefined}} title={[b.title,`${b.date} ${clock(b.mainStart)}–${clock(b.mainEnd)}`,...b.facts].join('\n')} onClick={()=>{
@@ -417,7 +418,7 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
           if(editingEnabled){const booking=bookings.find(item=>item.id===b.ids[0]);if(booking)openInspector(booking,b.rooms.map(i=>displayVenue.rooms[i].id));}
         }}>
         <div className="booking-facts" style={{backgroundColor:b.unavailable?(b.salespersonColour||'#9aa0a6'):(b.colour||undefined),fontSize:textLayout.factsFontSize}}>{factLines.map((t,i)=><div key={`${t}-${i}`}>{t}</div>)}</div>
-        <div className="booking-title" style={{fontSize:textLayout.titleFontSize}}><span>{titleText}</span></div>
+        <div className="booking-title" style={{fontSize:textLayout.titleFontSize}}><span>{folderUrl?<>{[b.title,b.initials].filter(Boolean).join(' | ')}{b.initials?' ':' | '}{b.jobNumber} <a className="order-folder-link" href={folderUrl} target="_blank" rel="noreferrer" title={`Open R2 order folder ${b.jobNumber}`} aria-label={`Open R2 order folder ${b.jobNumber}`} onClick={event=>event.stopPropagation()}>📁</a>{b.hidden?' — hidden':''}</>:titleText}</span></div>
         {continuation&&<span style={{position:'absolute',right:continuedFontSize*0.25,bottom:0,fontSize:continuedFontSize,lineHeight:1.2,pointerEvents:'none'}}>continued</span>}
       </div>;})}
     </div>)}
@@ -429,6 +430,7 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
           <label>Title<input value={draft.title} onChange={event=>setDraft({...draft,title:event.target.value})}/></label>
           <div style={{display:'flex',alignItems:'flex-end'}}>
             <label style={{flex:1,paddingRight:0}}>Job number<input value={jobField} onChange={event=>setJobField(event.target.value)}/></label>
+            {r2OrderFolderUrl(jobField)&&<a href={r2OrderFolderUrl(jobField)||undefined} target="_blank" rel="noreferrer" title={`Open R2 order folder ${jobField}`} style={{padding:'0 0 10px 12px',textDecoration:'none'}}>📁</a>}
             <label className="checkbox" style={{paddingLeft:12}}><input type="checkbox" checked={isNoAv(jobField)} onChange={event=>setJobField(event.target.checked?'NO AV':'')}/>NO AV</label>
           </div>
           {jobs.length>0&&(
@@ -450,6 +452,7 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
                             {c.job.event}{c.job.salesPerson?` — ${c.job.salesPerson}`:''}{c.salesPersonMatch?' ✓':''}{c.dateOffset!==0?` · job ${start}${start===end?'':`–${end}`}`:''}
                           </span>
                         </span>
+                        {r2OrderFolderUrl(c.job.orderId)&&<a href={r2OrderFolderUrl(c.job.orderId)||undefined} target="_blank" rel="noreferrer" title={`Open R2 order folder ${c.job.orderId}`} style={{flexShrink:0,textDecoration:'none'}}>📁</a>}
                         <button onClick={()=>selectJob(c)} disabled={selected} style={{flexShrink:0}}>{selected?'Selected':'Select'}</button>
                       </div>
                     );

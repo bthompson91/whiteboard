@@ -21,6 +21,17 @@ export interface JobsSkipped {
   reason: string;
 }
 
+// R2 order folder in SharePoint. The folder name is the Order Id
+// padded to 12 digits under Open Orders; the per-folder share token
+// in a copied link is not needed for someone with site access.
+export function r2OrderFolderUrl(orderId: string): string | null {
+  const id = String(orderId || '').trim();
+  if (!/^\d+$/.test(id)) return null;
+  const folder = id.padStart(12, '0');
+  const path = `/sites/APACR2OrderFolders/Shared Documents/R2 Production Order Folder/Open Orders/${folder}`;
+  return `https://psavaus.sharepoint.com/sites/APACR2OrderFolders/Shared%20Documents/Forms/AllItems.aspx?id=${encodeURIComponent(path)}`;
+}
+
 export interface JobsParsed {
   jobs: JobEntry[];
   skipped: JobsSkipped[];

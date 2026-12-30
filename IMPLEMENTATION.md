@@ -936,7 +936,10 @@ without re-importing; re-importing replaces it, and the summary dialog
 has a Clear jobs list button. Clearing the list drops it from the file
 — job numbers already set on bookings are untouched. An old board file
 with no jobs field loads with an empty list. Nothing is auto-assigned:
-the editor picks a job from the list, or types a number in. The list is
+the editor picks a job from the list, or types a number in. A booking
+with a numeric job number shows a 📁 link after its job number opening its R2 order folder
+in SharePoint (`Open Orders/<Order Id padded to 12 digits>`); the same
+link sits beside Possible jobs candidates and the inspector job field. The list is
 per venue, not per browser: setting up a new venue (wizard or Unlink)
 clears it, because the old venue's jobs would otherwise be offered as
 possible matches on the new venue's bookings — the list lives in
