@@ -2,7 +2,7 @@ import { CSSProperties, MutableRefObject, useCallback, useEffect, useLayoutEffec
 import { addDays, eachDayOfInterval, format, parseISO } from 'date-fns';
 import { Booking, JobEntry } from '../types';
 import { ParsedVenueConfig } from '../lib/venueConfig';
-import { bookingColour, isNoAv, readableText, resolveSalesperson, roomColumnWidths, screenSegmentBounds, Salesperson, UNAVAILABLE_SALESPERSON } from '../lib/configuration';
+import { bookingColour, isNoAv, readableText, resolveSalesperson, roomColumnWidths, RoomType, screenSegmentBounds, Salesperson, UNAVAILABLE_SALESPERSON } from '../lib/configuration';
 import { Block, blocksFor, blockHasJobNumber, blockJobNumber, blockSegments, boardRoomOrder, clock, eventColour, headerGroups, isBlockHidden, likeBookings, memberShortName, relatedBookings, blockCountForBookings, setBlockHidden, strongBorders, operableWallAfter, timeFraction } from '../lib/blocks';
 import { blockTextLayoutForText, clearTextWidthCache, singleLineFontSize, textWidthPerPx } from '../lib/textFit';
 import { applyJobNumberEdits } from '../lib/reviewApply';
@@ -32,6 +32,7 @@ interface Props {
   // multipliers of Small. Fit to width scales the unit itself so the
   // columns exactly fill the board width instead of scrolling.
   roomWidthUnits?: number[];
+  roomTypes?: RoomType[];
   fitToWidth?: boolean;
   showHidden?: boolean;
   // Paint mode: the editor picks a salesperson in the top bar, then
@@ -88,7 +89,7 @@ function laneInsets(block: Block, strongAfter: boolean[], screenBreakAfter: bool
     : `${((laneCount - 1 - lane) / laneCount) * 100}%`;
   return { left, right };
 }
-export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,screenBreaks=[],editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
+export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBorders,operableWalls,screenBreaks=[],editingEnabled,selectedBookingId,onBookingsChange,onSelectedBookingChange,roomWidthUnits,roomTypes,fitToWidth=false,scrollToTodayRef,showHidden=false,paintMode=false,paintSalespersonId='',paintApplyAll=false,filterSalespersonId='',randomEventColours=false}:Props) {
   const root=useRef<HTMLDivElement>(null),header=useRef<HTMLDivElement>(null);
   const [size,setSize]=useState({day:100,availableWidth:0,scrollbarWidth:0});
   // Text is fitted from canvas measurements. If the board font arrives
@@ -418,7 +419,7 @@ export default function BookingGrid({venue,bookings,jobs=[],salespeople,roomBord
           if(editingEnabled){const booking=bookings.find(item=>item.id===b.ids[0]);if(booking)openInspector(booking,b.rooms.map(i=>displayVenue.rooms[i].id));}
         }}>
         <div className="booking-facts" style={{backgroundColor:b.unavailable?(b.salespersonColour||'#9aa0a6'):(b.colour||undefined),fontSize:textLayout.factsFontSize}}>{factLines.map((t,i)=><div key={`${t}-${i}`}>{t}</div>)}</div>
-        <div className="booking-title" style={{fontSize:textLayout.titleFontSize}}><span>{folderUrl?<>{[b.title,b.initials].filter(Boolean).join(' | ')}{b.initials?' ':' | '}{b.jobNumber} <a className="order-folder-link" href={folderUrl} target="_blank" rel="noreferrer" title={`Open R2 order folder ${b.jobNumber}`} aria-label={`Open R2 order folder ${b.jobNumber}`} onClick={event=>event.stopPropagation()}>📁</a>{b.hidden?' — hidden':''}</>:titleText}</span></div>
+        <div className="booking-title" style={{fontSize:textLayout.titleFontSize}}><span>{folderUrl?<>{[b.title,b.initials].filter(Boolean).join(' | ')}{b.initials?' ':' | '}{b.jobNumber} <a className="order-folder-link" style={(roomTypes?.[venue.rooms.findIndex(o=>o.id===displayVenue.rooms[b.rooms[0]].id)]||'other')!=='small'?{fontSize:'0.75em'}:undefined} href={folderUrl} target="_blank" rel="noreferrer" title={`Open R2 order folder ${b.jobNumber}`} aria-label={`Open R2 order folder ${b.jobNumber}`} onClick={event=>event.stopPropagation()}>📁</a>{b.hidden?' — hidden':''}</>:titleText}</span></div>
         {continuation&&<span style={{position:'absolute',right:continuedFontSize*0.25,bottom:0,fontSize:continuedFontSize,lineHeight:1.2,pointerEvents:'none'}}>continued</span>}
       </div>;})}
     </div>)}

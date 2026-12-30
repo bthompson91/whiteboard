@@ -137,6 +137,10 @@ export default function App() {
     () => venue?.rooms.map(room => settings?.room_width_units[settings.room_types[room.id.trim()] || 'other'] || 1.2),
     [venue, settings]
   );
+  const roomTypes = useMemo(
+    () => venue?.rooms.map(room => settings?.room_types[room.id.trim()] || 'other'),
+    [venue, settings]
+  );
   const [role, setRole] = useState<BoardRole>(() => initial.activeId ? storedRole(initial.activeId) : 'viewer');
   // The editor lock, as this browser last saw it. A per-venue session
   // id that survives reloads, so this browser recognises its own lock
@@ -1420,6 +1424,7 @@ export default function App() {
           onBookingsChange={handleBookingsChange}
           onSelectedBookingChange={setSelectedBookingId}
           roomWidthUnits={roomWidthUnits}
+          roomTypes={roomTypes}
           fitToWidth={fitToWidth}
           scrollToTodayRef={scrollToTodayRef}
         />
